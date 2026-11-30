@@ -2,12 +2,21 @@ import type { PoolClient } from "pg";
 
 /**
  * Subcategories that are for information only: the owners are told, but there is
- * nothing to resolve, no SLA and no escalation. Physique 57 standing rule.
+ * nothing to resolve, no SLA and no escalation. Physique 57 standing rule: hosted class feedback and trainer lateness.
  */
-export const INFO_ONLY_SUBCATEGORIES = ["Hosted Class Feedback"] as const;
+export const INFO_ONLY_SUBCATEGORIES = ["Hosted Class Feedback", "Trainer Punctuality Issues"] as const;
 
-export function isInfoOnlySubcategory(subcategory: string | null | undefined): boolean {
-  return Boolean(subcategory && (INFO_ONLY_SUBCATEGORIES as readonly string[]).includes(subcategory));
+/**
+ * Info-only only when the ticket is about lateness, not a no-show: a no-show means a
+ * cancelled class and members to look after, which does need resolving.
+ */
+export const LATE_ONLY_SUBCATEGORY = "Trainer No-Show / Late Arrival";
+const NO_SHOW_PATTERN = "no[ -]?show|did ?n.?t (show|turn up|come)|never (came|showed)|absent|cancel";
+
+export function isInfoOnlySubcategory(subcategory: string | null | undefined, text = ""): boolean {
+  if (!subcategory) return false;
+  if ((INFO_ONLY_SUBCATEGORIES as readonly string[]).includes(subcategory)) return true;
+  return subcategory === LATE_ONLY_SUBCATEGORY && !new RegExp(NO_SHOW_PATTERN, "i").test(text);
 }
 
 const NOTE = "For information only. Shared with the owners to read; no resolution or SLA tracked in IRIS.";
@@ -43,9 +52,10 @@ export async function applyInfoOnlyPolicy(c: PoolClient, ticketId: string): Prom
             resolved_at = coalesce(resolved_at, now()),
             collected_info = coalesce(collected_info, '{}'::jsonb) || '{"infoOnly": true}'::jsonb
       where id = $1
-        and subcategory = any($3::text[])
+        and (subcategory = any($3::text[])
+             or (subcategory = $4 and coalesce(title, '') || ' ' || coalesce(description, '') !~* $5))
         and status not in ('resolved', 'closed')`,
-    [ticketId, NOTE, INFO_ONLY_SUBCATEGORIES],
+    [ticketId, NOTE, INFO_ONLY_SUBCATEGORIES, LATE_ONLY_SUBCATEGORY, NO_SHOW_PATTERN],
   );
   if (!rowCount) return false;
   await c.query(
@@ -53,7 +63,7 @@ export async function applyInfoOnlyPolicy(c: PoolClient, ticketId: string): Prom
      values ($1, 'status_changed', $2, 'IRIS')`,
     [
       ticketId,
-      `${moved.rowCount ? "Recategorised to Brand Feedback › Hosted Class Feedback and filed" : "Filed"} as information only (Hosted Class Feedback): no resolution or SLA needed`,
+      `${moved.rowCount ? "Recategorised to Brand Feedback › Hosted Class Feedback and filed" : "Filed"} as information only: no resolution or SLA needed`,
     ],
   );
   return true;
