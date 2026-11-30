@@ -23,7 +23,7 @@ export async function GET(_req: NextRequest, ctx: RouteContext<"/api/tickets/[id
 
     const [ticketRes, logRes, settingsRes] = await Promise.all([
       pool.query(
-        `select t.id, t.status, t.sla_status, t.sla_resolution_target, t.escalation_level,
+        `select t.id, t.status, t.sla_status, t.sla_resolution_target, t.escalation_level, t.tags,
                 t.assignee_id, a.name as assignee_name,
                 m.id as manager_id, m.name as manager_name,
                 l2.id as policy_l2_id, l2.name as policy_l2_name,
@@ -68,7 +68,8 @@ export async function GET(_req: NextRequest, ctx: RouteContext<"/api/tickets/[id
       return Number.isFinite(n) && n > 0 ? n : fallback;
     };
     const afterBreachHours = escalationGapHours(num("ops.escalate_after_breach_hours", MIN_ESCALATION_GAP_HOURS));
-    const maxLevel = num("ops.escalation_max_level", 3);
+    // Recurrence checks stop at level 1 (same rule as the sweep in sweeps.ts).
+    const maxLevel = (t.tags as string[] | null)?.includes("recurrence-check") ? 1 : num("ops.escalation_max_level", 3);
 
     // Same rule as escalationDecision (ops-policy.ts): gap after the target, and gap after the last level.
     const level: number = t.escalation_level ?? 0;

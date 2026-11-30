@@ -120,10 +120,7 @@ export function SmartBulkActions({
             selectedTickets={selectedTickets}
             suggestedAssignee={suggestedAssignee}
             topCategory={stats.topCategory}
-            onApply={(msg) => {
-              // Show a toast-style confirmation in the console for the demo
-              // (no real backend to persist to)
-              console.info("[IRIS] Bulk action applied:", msg);
+            onApply={() => {
               setModalOpen(false);
               onClear();
             }}
@@ -170,18 +167,42 @@ function BulkActionsModal({
       }
       return;
     }
-    if (tab === "assign") {
-      const emp = EMPLOYEES.find((e) => e.id === assigneeId);
-      msg = `Re-assigned ${count} ticket${count === 1 ? "" : "s"} to ${emp?.name ?? "-"}`;
-    } else if (tab === "priority") {
-      msg = `Changed priority to ${priority} for ${count} ticket${count === 1 ? "" : "s"}`;
-    } else if (tab === "status") {
-      msg = `Changed status to ${status.replace("_", " ")} for ${count} ticket${count === 1 ? "" : "s"}`;
-    } else if (tab === "comment") {
-      msg = `Added comment to ${count} ticket${count === 1 ? "" : "s"}: "${comment.slice(0, 60)}${comment.length > 60 ? "…" : ""}"`;
-    } else if (tab === "close") {
-      msg = `Closed ${count} ticket${count === 1 ? "" : "s"}`;
+    // Everything else: one real update per ticket, then report what stuck.
+    const emp = EMPLOYEES.find((e) => e.id === assigneeId);
+    const note = comment.trim();
+    if (tab === "comment" && !note) {
+      toast.error("Write the comment first");
+      return;
     }
+    const send = (t: Ticket) =>
+      tab === "assign" ? api(`/api/tickets/${t.id}`, { method: "PATCH", json: { assigneeId } })
+      : tab === "priority" ? api(`/api/tickets/${t.id}`, { method: "PATCH", json: { priority } })
+      : tab === "status" ? api(`/api/tickets/${t.id}`, { method: "PATCH", json: { status } })
+      : tab === "comment" ? api(`/api/tickets/${t.id}/comments`, { method: "POST", json: { content: note } })
+      : api(`/api/tickets/${t.id}`, {
+          method: "PATCH",
+          json: { status: "closed", ...(t.resolutionSummary ? {} : { resolutionSummary: "Closed in bulk from the ticket list." }) },
+        });
+    setLinking(true);
+    const results = await Promise.allSettled(selectedTickets.map(send));
+    setLinking(false);
+    const ok = results.filter((r) => r.status === "fulfilled").length;
+    const failed = results
+      .map((r, i) => (r.status === "rejected" ? `${selectedTickets[i].ticketId}: ${r.reason instanceof Error ? r.reason.message : "failed"}` : null))
+      .filter(Boolean) as string[];
+    await loadTickets().catch(() => undefined);
+    bumpData();
+    const what =
+      tab === "assign" ? `Re-assigned to ${emp?.name ?? "-"}`
+      : tab === "priority" ? `Priority set to ${priority}`
+      : tab === "status" ? `Status set to ${status.replace(/_/g, " ")}`
+      : tab === "comment" ? "Comment added"
+      : "Closed";
+    msg = `${what}: ${ok} of ${count} ticket${count === 1 ? "" : "s"}`;
+    if (failed.length) {
+      toast.error(`${msg}. ${failed.length} failed`, { description: failed.slice(0, 4).join(" · ") });
+      if (ok === 0) return;
+    } else toast.success(msg);
     onApply(msg);
   };
 
@@ -356,7 +377,7 @@ function BulkActionsModal({
                   </div>
                   <div className="text-[11px] text-muted-foreground mt-1">
                     All selected tickets will be marked as closed. A resolution note will be added automatically.
-                    This cannot be undone in this demo.
+                    Each ticket can be reopened afterwards from its own page.
                   </div>
                 </div>
               </div>
@@ -394,7 +415,7 @@ function BulkActionsModal({
         <Button
           className="h-8 text-[12px]"
           onClick={() => void handleApply()}
-          disabled={(tab === "assign" && !assigneeId) || (tab === "link" && (linking || selectedTickets.length < 2))}
+          disabled={linking || (tab === "assign" && !assigneeId) || (tab === "link" && selectedTickets.length < 2) || (tab === "comment" && !comment.trim())}
         >
           <CheckCircle2 className="w-3 h-3 mr-1.5" />
           Apply to {selectedTickets.length} ticket{selectedTickets.length === 1 ? "" : "s"}

@@ -182,7 +182,7 @@ export async function runSlaSweep({ dry = false }: { dry?: boolean } = {}): Prom
     const open = "status not in ('resolved','closed') and sla_status <> 'paused' and sla_resolution_target is not null";
     const breachedWhere = `${open} and sla_status in ('on_track','at_risk') and sla_resolution_target < now()`;
     const riskWhere = `${open} and sla_status = 'on_track' and sla_resolution_target >= now()
-       and now() >= created_at + (sla_resolution_target - created_at) * 0.75`;
+       and now() >= iris.sla_clock_start(created_at, metadata) + (sla_resolution_target - iris.sla_clock_start(created_at, metadata)) * 0.75`;
 
     let breached: { id: string; target: string }[];
     let atRisk: { id: string; target: string }[];
@@ -319,6 +319,9 @@ export async function applyEscalations({ dry = false }: { dry?: boolean } = {}):
             and t.sla_status = 'breached'
             and t.sla_resolution_target is not null
             and t.escalation_level < $1
+            -- Recurrence checks are a confirmation step: one level (the reporter's
+            -- manager) at most, never up to the department head or admin.
+            and not ('recurrence-check' = any(coalesce(t.tags, '{}')) and t.escalation_level >= 1)
             and t.sla_resolution_target < now() - interval '1 hour' * $2 * (t.escalation_level + 1)`,
         [s.maxLevel, s.afterBreachHours],
       )
