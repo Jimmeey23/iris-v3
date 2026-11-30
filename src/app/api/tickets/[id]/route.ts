@@ -3,6 +3,7 @@ import { asSystem, withUser } from "@/lib/server/db";
 import { dbError, requireSession } from "@/lib/server/auth";
 import { enforceRateLimit, userKey } from "@/lib/server/rate-limit";
 import { fetchTicket } from "@/lib/server/tickets";
+import { applyInfoOnlyPolicy } from "@/lib/server/info-only";
 import { enrichTicket } from "@/lib/server/ai-enrich";
 import { notifyTicketEvent, statusEvent } from "@/lib/server/notify";
 import { computeSlaTargets, type BusinessHoursMap } from "@/lib/iris/sla-calculator";
@@ -303,6 +304,8 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
           .catch(() => {});
       }
 
+      // Recategorised into an info-only subcategory: file it as FYI.
+      if ("category" in prevCategory) await applyInfoOnlyPolicy(c, id);
       return fetchTicket(c, id);
     });
     if (!ticket) return NextResponse.json({ error: "Not found" }, { status: 404 });

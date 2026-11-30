@@ -5,6 +5,7 @@ import { notifyTicketEvent } from "@/lib/server/notify";
 import { enforceRateLimit, userKey } from "@/lib/server/rate-limit";
 import { normalizeIdempotencyKey, idempotentReplayHeader } from "@/lib/iris/ops-policy";
 import { sweepAfterResponse } from "@/lib/server/sweeps";
+import { applyInfoOnlyPolicy } from "@/lib/server/info-only";
 import { TICKET_LIST_SELECT, attachThreads, fetchTicket, toClientTicket } from "@/lib/server/tickets";
 import { evaluateRoutingRules, selectBestAssignee, type AssignableEmployee, type RoutingRuleRow } from "@/lib/iris/routing-engine";
 import { computeSlaTargets, type BusinessHoursMap } from "@/lib/iris/sla-calculator";
@@ -280,6 +281,8 @@ export async function POST(request: Request) {
           [id, targets.slaResponseTarget, targets.slaResolutionTarget],
         );
       }
+      // Hosted Class Feedback and the like: owners are told, nothing to resolve, no SLA.
+      await applyInfoOnlyPolicy(c, id);
 
       return fetchTicket(c, id);
     });

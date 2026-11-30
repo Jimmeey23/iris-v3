@@ -62,7 +62,7 @@ export function TicketStatusBanner({ ticket, status, infoOnly }: { ticket: Ticke
         <div className="min-w-0">
           <div className="text-[16px] font-bold tracking-wide text-indigo-700 dark:text-indigo-300">FOR INFORMATION ONLY</div>
           <div className="text-[12px] text-muted-foreground">
-            Shared with the department admins to read. Not assigned to anyone, no SLA, and nothing to resolve.
+            Shared with the owners to read. No SLA and nothing to resolve.
           </div>
         </div>
       </div>
