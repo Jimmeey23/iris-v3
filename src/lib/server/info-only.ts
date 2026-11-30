@@ -19,6 +19,21 @@ const NOTE = "For information only. Shared with the owners to read; no resolutio
  * Expects `search_path` to include `iris`.
  */
 export async function applyInfoOnlyPolicy(c: PoolClient, ticketId: string): Promise<boolean> {
+  // The classifier sometimes files hosted class feedback under Class Experience
+  // (e.g. "Attendance for Workshops"). A title naming a hosted class is the stronger
+  // signal: move it to Brand Feedback > Hosted Class Feedback first. Internal ops
+  // (Hosted Class / Event Lead Capture) is left alone.
+  const moved = await c.query(
+    `update tickets
+        set category = 'Brand Feedback', subcategory = 'Hosted Class Feedback'
+      where id = $1
+        and title ilike '%hosted class%'
+        and coalesce(category, '') <> 'Internal Operations & Admin'
+        and subcategory is distinct from 'Hosted Class Feedback'
+        and status not in ('resolved', 'closed')
+      returning id`,
+    [ticketId],
+  );
   const { rowCount } = await c.query(
     `update tickets
         set tags = case when 'info-only' = any(coalesce(tags, '{}')) then tags else array_append(coalesce(tags, '{}'), 'info-only') end,
@@ -35,8 +50,11 @@ export async function applyInfoOnlyPolicy(c: PoolClient, ticketId: string): Prom
   if (!rowCount) return false;
   await c.query(
     `insert into ticket_activities (ticket_id, activity_type, description, actor_name)
-     values ($1, 'status_changed', 'Filed as information only (Hosted Class Feedback): no resolution or SLA needed', 'IRIS')`,
-    [ticketId],
+     values ($1, 'status_changed', $2, 'IRIS')`,
+    [
+      ticketId,
+      `${moved.rowCount ? "Recategorised to Brand Feedback › Hosted Class Feedback and filed" : "Filed"} as information only (Hosted Class Feedback): no resolution or SLA needed`,
+    ],
   );
   return true;
 }

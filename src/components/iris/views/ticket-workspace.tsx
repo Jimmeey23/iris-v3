@@ -18,6 +18,7 @@ import { FormattedText, TicketDescription, TicketFormFields } from "../formatted
 import { TicketAiCard } from "../ticket-ai-card";
 import { AdminEditableEntry } from "../ticket-entry-admin";
 import { LinkTicketDialog } from "../link-ticket-dialog";
+import { LinkedTicketsCard } from "../linked-tickets-card";
 import { TicketStatusBanner } from "../ticket-status-banner";
 import { getResolutionQuestions, resolutionAnswersComplete, formatResolutionAnswers, isInfoOnlyTicket, type StoredResolutionChoice } from "@/lib/iris/resolution-questions";
 import { ALL_TICKETS } from "@/lib/iris/sample-tickets";
@@ -621,21 +622,14 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
                       View History
                     </Button>
                   </div>
-                  {(ticket.relatedTickets?.length ?? 0) > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Linked</span>
-                      {(ticket.relatedTickets ?? []).map((tid) => (
-                        <span key={tid} className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/30 pl-2 pr-1 py-0.5 text-[11px]">
-                          <button type="button" className="font-mono hover:text-primary" onClick={() => openRelated(tid)}>{tid}</button>
-                          {!readOnly && (
-                            <button type="button" aria-label={`Unlink ${tid}`} className="text-muted-foreground hover:text-rose-600" onClick={() => void unlinkTicket(tid)}>
-                              <X className="w-3 h-3" />
-                            </button>
-                          )}
-                        </span>
-                      ))}
-                    </div>
-                  )}
+                  <LinkedTicketsCard
+                    ticketId={ticket.id}
+                    relatedKey={(ticket.relatedTickets ?? []).join(",")}
+                    readOnly={readOnly}
+                    onOpen={(t) => (ALL_TICKETS.some((x) => x.id === t.id) ? selectTicket(t.id) : openRelated(t.ticketId))}
+                    onLink={() => setShowLinkDialog(true)}
+                    onUnlink={(n) => void unlinkTicket(n)}
+                  />
                   {showLinkDialog && <LinkTicketDialog current={ticket} onPick={(n) => void linkTicket(n)} onClose={() => setShowLinkDialog(false)} />}
 
                   {/* Resolution Log - notes, comments, follow-ups */}
