@@ -2,21 +2,18 @@ import type { PoolClient } from "pg";
 
 /**
  * Subcategories that are for information only: the owners are told, but there is
- * nothing to resolve, no SLA and no escalation. Physique 57 standing rule: hosted class feedback and trainer lateness.
+ * nothing to resolve, no SLA and no escalation. Physique 57 standing rule: hosted class feedback and all trainer feedback.
  */
-export const INFO_ONLY_SUBCATEGORIES = ["Hosted Class Feedback", "Trainer Punctuality Issues"] as const;
+export const INFO_ONLY_SUBCATEGORIES = ["Hosted Class Feedback"] as const;
 
-/**
- * Info-only only when the ticket is about lateness, not a no-show: a no-show means a
- * cancelled class and members to look after, which does need resolving.
- */
-export const LATE_ONLY_SUBCATEGORY = "Trainer No-Show / Late Arrival";
-const NO_SHOW_PATTERN = "no[ -]?show|did ?n.?t (show|turn up|come)|never (came|showed)|absent|cancel";
+/** Whole categories that are for information only. */
+export const INFO_ONLY_CATEGORIES = ["Trainer Feedback"] as const;
 
-export function isInfoOnlySubcategory(subcategory: string | null | undefined, text = ""): boolean {
-  if (!subcategory) return false;
-  if ((INFO_ONLY_SUBCATEGORIES as readonly string[]).includes(subcategory)) return true;
-  return subcategory === LATE_ONLY_SUBCATEGORY && !new RegExp(NO_SHOW_PATTERN, "i").test(text);
+export function isInfoOnlySubcategory(subcategory: string | null | undefined, category?: string | null): boolean {
+  return Boolean(
+    (subcategory && (INFO_ONLY_SUBCATEGORIES as readonly string[]).includes(subcategory)) ||
+      (category && (INFO_ONLY_CATEGORIES as readonly string[]).includes(category)),
+  );
 }
 
 const NOTE = "For information only. Shared with the owners to read; no resolution or SLA tracked in IRIS.";
@@ -52,10 +49,9 @@ export async function applyInfoOnlyPolicy(c: PoolClient, ticketId: string): Prom
             resolved_at = coalesce(resolved_at, now()),
             collected_info = coalesce(collected_info, '{}'::jsonb) || '{"infoOnly": true}'::jsonb
       where id = $1
-        and (subcategory = any($3::text[])
-             or (subcategory = $4 and coalesce(title, '') || ' ' || coalesce(description, '') !~* $5))
+        and (subcategory = any($3::text[]) or category = any($4::text[]))
         and status not in ('resolved', 'closed')`,
-    [ticketId, NOTE, INFO_ONLY_SUBCATEGORIES, LATE_ONLY_SUBCATEGORY, NO_SHOW_PATTERN],
+    [ticketId, NOTE, INFO_ONLY_SUBCATEGORIES, INFO_ONLY_CATEGORIES],
   );
   if (!rowCount) return false;
   await c.query(
