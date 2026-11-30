@@ -622,14 +622,6 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
                       View History
                     </Button>
                   </div>
-                  <LinkedTicketsCard
-                    ticketId={ticket.id}
-                    relatedKey={(ticket.relatedTickets ?? []).join(",")}
-                    readOnly={readOnly}
-                    onOpen={(t) => (ALL_TICKETS.some((x) => x.id === t.id) ? selectTicket(t.id) : openRelated(t.ticketId))}
-                    onLink={() => setShowLinkDialog(true)}
-                    onUnlink={(n) => void unlinkTicket(n)}
-                  />
                   {showLinkDialog && <LinkTicketDialog current={ticket} onPick={(n) => void linkTicket(n)} onClose={() => setShowLinkDialog(false)} />}
 
                   {/* Resolution Log - notes, comments, follow-ups */}
@@ -1067,6 +1059,16 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
                   </div>
                 </div>
               </div>
+
+              {/* Linked tickets: both directions, visible on every tab */}
+              <LinkedTicketsCard
+                ticketId={ticket.id}
+                relatedKey={(ticket.relatedTickets ?? []).join(",")}
+                readOnly={readOnly}
+                onOpen={(t) => (ALL_TICKETS.some((x) => x.id === t.id) ? selectTicket(t.id) : openRelated(t.ticketId))}
+                onLink={() => setShowLinkDialog(true)}
+                onUnlink={(n) => void unlinkTicket(n)}
+              />
 
               {/* Escalation ladder: chain, history, next auto-escalation countdown */}
               <EscalationLadder

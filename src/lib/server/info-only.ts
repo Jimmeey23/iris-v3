@@ -2,18 +2,27 @@ import type { PoolClient } from "pg";
 
 /**
  * Subcategories that are for information only: the owners are told, but there is
- * nothing to resolve, no SLA and no escalation. Physique 57 standing rule: hosted class feedback and all trainer feedback.
+ * nothing to resolve, no SLA and no escalation. Physique 57 standing rule: hosted class feedback and all trainer feedback, except a
+ * trainer no-show that cancelled a class.
  */
 export const INFO_ONLY_SUBCATEGORIES = ["Hosted Class Feedback"] as const;
 
 /** Whole categories that are for information only. */
 export const INFO_ONLY_CATEGORIES = ["Trainer Feedback"] as const;
 
-export function isInfoOnlySubcategory(subcategory: string | null | undefined, category?: string | null): boolean {
-  return Boolean(
-    (subcategory && (INFO_ONLY_SUBCATEGORIES as readonly string[]).includes(subcategory)) ||
-      (category && (INFO_ONLY_CATEGORIES as readonly string[]).includes(category)),
-  );
+/**
+ * The one exception: a trainer no-show that led to a cancelled class needs resolving
+ * (members to inform, credits to give). Matched in subcategory/title/description and in
+ * the intake answers (e.g. "Cover arranged?: Class cancelled").
+ */
+const NO_SHOW_PATTERN = "no[ -]?show|did ?n.?t (show|turn up|come)|never (came|showed)";
+const CANCELLED_PATTERN = "class (was |got |had to be )?cancel";
+
+export function isInfoOnlySubcategory(subcategory: string | null | undefined, category?: string | null, text = ""): boolean {
+  if (subcategory && (INFO_ONLY_SUBCATEGORIES as readonly string[]).includes(subcategory)) return true;
+  if (!category || !(INFO_ONLY_CATEGORIES as readonly string[]).includes(category)) return false;
+  const all = `${subcategory ?? ""} ${text}`;
+  return !(new RegExp(NO_SHOW_PATTERN, "i").test(all) && new RegExp(CANCELLED_PATTERN, "i").test(all));
 }
 
 const NOTE = "For information only. Shared with the owners to read; no resolution or SLA tracked in IRIS.";
@@ -49,9 +58,12 @@ export async function applyInfoOnlyPolicy(c: PoolClient, ticketId: string): Prom
             resolved_at = coalesce(resolved_at, now()),
             collected_info = coalesce(collected_info, '{}'::jsonb) || '{"infoOnly": true}'::jsonb
       where id = $1
-        and (subcategory = any($3::text[]) or category = any($4::text[]))
+        and (subcategory = any($3::text[])
+             or (category = any($4::text[])
+                 and not (concat_ws(' ', subcategory, title, description, collected_info::text) ~* $5
+                          and concat_ws(' ', subcategory, title, description, collected_info::text) ~* $6)))
         and status not in ('resolved', 'closed')`,
-    [ticketId, NOTE, INFO_ONLY_SUBCATEGORIES, INFO_ONLY_CATEGORIES],
+    [ticketId, NOTE, INFO_ONLY_SUBCATEGORIES, INFO_ONLY_CATEGORIES, NO_SHOW_PATTERN, CANCELLED_PATTERN],
   );
   if (!rowCount) return false;
   await c.query(
