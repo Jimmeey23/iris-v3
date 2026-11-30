@@ -12,6 +12,7 @@ import { loadEffectiveAiConfig } from "./ai-config";
 import { classify, extractFields, taxonomy } from "./intake";
 import { fetchTicket } from "./tickets";
 import { applyInfoOnlyPolicy } from "./info-only";
+import { autoLinkTicket } from "./auto-link";
 import { searchMembers, REGION_LABEL, configuredRegions } from "./momence-core";
 import { getMemberBookings } from "./momence-extra";
 import { matchStudio } from "@/lib/iris/aliases";
@@ -535,6 +536,7 @@ async function fileTicket(i: {
       await c.query("update tickets set sla_response_target = $2, sla_resolution_target = $3 where id = $1", [id, t.slaResponseTarget, t.slaResolutionTarget]);
     }
     await applyInfoOnlyPolicy(c, id);
+    await autoLinkTicket(c, id);
     return id;
   });
 }

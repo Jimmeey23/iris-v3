@@ -6,6 +6,7 @@ import { enforceRateLimit, userKey } from "@/lib/server/rate-limit";
 import { normalizeIdempotencyKey, idempotentReplayHeader } from "@/lib/iris/ops-policy";
 import { sweepAfterResponse } from "@/lib/server/sweeps";
 import { applyInfoOnlyPolicy } from "@/lib/server/info-only";
+import { autoLinkTicket } from "@/lib/server/auto-link";
 import { TICKET_LIST_SELECT, attachThreads, fetchTicket, toClientTicket } from "@/lib/server/tickets";
 import { evaluateRoutingRules, selectBestAssignee, type AssignableEmployee, type RoutingRuleRow } from "@/lib/iris/routing-engine";
 import { computeSlaTargets, type BusinessHoursMap } from "@/lib/iris/sla-calculator";
@@ -289,6 +290,8 @@ export async function POST(request: Request) {
     if (ticket) notifyTicketEvent("ticket_created", ticket, session);
     // Tidy title / summary / facts and second-check the category, after the response is sent.
     if (ticket) after(() => enrichTicket(ticket.id, { userId: session.user_id }).then(() => undefined, () => undefined));
+    // Link it to tickets about the same equipment, area, class, trainer, member or partner.
+    if (ticket) after(() => asSystem(async (c) => { await c.query("set search_path = iris, public"); await autoLinkTicket(c, ticket.id); }).then(() => undefined, () => undefined));
     if (adminOnly && ticket) {
       return NextResponse.json(
         { ticket: { id: ticket.id, ticketId: ticket.ticketId, title: ticket.title, category: ticket.category, status: ticket.status }, locked: true },

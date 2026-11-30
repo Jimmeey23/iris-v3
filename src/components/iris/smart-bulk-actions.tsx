@@ -4,6 +4,10 @@ import * as React from "react";
 import { type Ticket, getAssignee } from "@/lib/iris/sample-tickets";
 import { EMPLOYEES, type Priority, type TicketStatus } from "@/lib/iris/types";
 import { cn } from "@/lib/utils";
+import { api, loadTickets } from "@/lib/iris/live-data";
+import { useAppStore } from "@/lib/iris/store";
+import { toast } from "sonner";
+import { Link2 } from "lucide-react";
 import {
   UserCheck, Tag, Layers, RotateCcw, Trash2, X, CheckCircle2,
   AlertTriangle, Zap, ChevronDown, Search, User,
@@ -140,15 +144,32 @@ function BulkActionsModal({
   onApply: (msg: string) => void;
   onCancel: () => void;
 }) {
-  const [tab, setTab] = React.useState<"assign" | "priority" | "status" | "comment" | "close">("assign");
+  const [tab, setTab] = React.useState<"link" | "assign" | "priority" | "status" | "comment" | "close">("link");
+  const [linking, setLinking] = React.useState(false);
+  const bumpData = useAppStore((st) => st.bumpData);
   const [assigneeId, setAssigneeId] = React.useState(suggestedAssignee?.id ?? "");
   const [priority, setPriority] = React.useState<Priority>("P2");
   const [status, setStatus] = React.useState<TicketStatus>("in_progress");
   const [comment, setComment] = React.useState("");
 
-  const handleApply = () => {
+  const handleApply = async () => {
     const count = selectedTickets.length;
     let msg = "";
+    if (tab === "link") {
+      setLinking(true);
+      try {
+        const r = await api<{ linked: string[] }>("/api/tickets/link", { method: "POST", json: { ids: selectedTickets.map((t) => t.id) } });
+        await loadTickets().catch(() => undefined);
+        bumpData();
+        toast.success(`Linked ${r.linked.length} tickets together`);
+        onApply(`Linked ${r.linked.join(", ")}`);
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "Couldn't link these tickets");
+      } finally {
+        setLinking(false);
+      }
+      return;
+    }
     if (tab === "assign") {
       const emp = EMPLOYEES.find((e) => e.id === assigneeId);
       msg = `Re-assigned ${count} ticket${count === 1 ? "" : "s"} to ${emp?.name ?? "-"}`;
@@ -165,6 +186,7 @@ function BulkActionsModal({
   };
 
   const tabs: Array<{ id: typeof tab; label: string; icon: React.ComponentType<{ className?: string }>; disabled?: boolean }> = [
+    { id: "link", label: "Link", icon: Link2 },
     { id: "assign", label: "Re-assign", icon: UserCheck },
     { id: "priority", label: "Priority", icon: Layers },
     { id: "status", label: "Status", icon: RotateCcw },
@@ -208,6 +230,20 @@ function BulkActionsModal({
 
       {/* Tab content */}
       <div className="min-h-[120px]">
+        {tab === "link" && (
+          <div className="p-3 rounded-md border border-sky-500/30 bg-sky-500/5">
+            <div className="flex items-start gap-2">
+              <Link2 className="w-4 h-4 text-sky-600 mt-0.5 shrink-0" />
+              <div>
+                <div className="text-[12px] font-semibold">Link {selectedTickets.length} tickets together</div>
+                <div className="text-[11px] text-muted-foreground mt-1">
+                  Every selected ticket will list all the others under Linked tickets. Existing links are kept.
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {tab === "assign" && (
           <div className="space-y-3">
             {suggestedAssignee && (
@@ -357,8 +393,8 @@ function BulkActionsModal({
         </Button>
         <Button
           className="h-8 text-[12px]"
-          onClick={handleApply}
-          disabled={tab === "assign" && !assigneeId}
+          onClick={() => void handleApply()}
+          disabled={(tab === "assign" && !assigneeId) || (tab === "link" && (linking || selectedTickets.length < 2))}
         >
           <CheckCircle2 className="w-3 h-3 mr-1.5" />
           Apply to {selectedTickets.length} ticket{selectedTickets.length === 1 ? "" : "s"}
