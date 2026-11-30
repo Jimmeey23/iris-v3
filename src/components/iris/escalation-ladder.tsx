@@ -144,7 +144,7 @@ export function EscalationLadder({
         )}
         {!breached && !ticketClosed && cur < maxLevel && (
           <div className="text-[10px] text-muted-foreground">
-            Escalates automatically {data?.afterBreachHours ?? 4}h per level past a breached SLA target.
+            Escalates automatically {data?.afterBreachHours ?? 6}h after a breached SLA target, then at least {data?.afterBreachHours ?? 6}h between each level.
           </div>
         )}
 

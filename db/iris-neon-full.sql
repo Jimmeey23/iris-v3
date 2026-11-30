@@ -2507,7 +2507,7 @@ insert into iris.app_settings (key, value, description, category) values
   ('ops.sweeps_enabled', 'true',
    'Master switch for the request-driven sweeps (SLA, escalation, outbox drain).',
    'ops'),
-  ('ops.escalate_after_breach_hours', '4',
+  ('ops.escalate_after_breach_hours', '6',
    'Hours after the SLA resolution target past which a breached, unresolved ticket is escalated to the owner''s reporting manager.',
    'ops'),
   ('ops.escalation_max_level', '3',

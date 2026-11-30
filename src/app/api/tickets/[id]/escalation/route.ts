@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { pool, withUser } from "@/lib/server/db";
 import { dbError, requireSession } from "@/lib/server/auth";
+import { escalationGapHours, nextEscalationDue, MIN_ESCALATION_GAP_HOURS } from "@/lib/iris/ops-policy";
 
 /**
  * The escalation ladder for one ticket: where it stands, who each level goes
@@ -66,17 +67,17 @@ export async function GET(_req: NextRequest, ctx: RouteContext<"/api/tickets/[id
       const n = Number(settingsRes.rows.find((r) => r.key === key)?.value);
       return Number.isFinite(n) && n > 0 ? n : fallback;
     };
-    const afterBreachHours = num("ops.escalate_after_breach_hours", 4);
+    const afterBreachHours = escalationGapHours(num("ops.escalate_after_breach_hours", MIN_ESCALATION_GAP_HOURS));
     const maxLevel = num("ops.escalation_max_level", 3);
 
-    // Mirrors escalationDecision (ops-policy.ts): level N fires afterBreachHours × N past the target.
+    // Same rule as escalationDecision (ops-policy.ts): gap after the target, and gap after the last level.
     const level: number = t.escalation_level ?? 0;
     const open = !["resolved", "closed"].includes(t.status);
     let nextEscalationAt: string | null = null;
     if (open && t.sla_resolution_target && level < maxLevel && t.sla_status !== "paused") {
-      nextEscalationAt = new Date(
-        new Date(t.sla_resolution_target).getTime() + afterBreachHours * 3_600_000 * (level + 1),
-      ).toISOString();
+      const lastEscalatedAt = (logRes.rows as { escalated_at?: string }[])[0]?.escalated_at ?? null;
+      nextEscalationAt =
+        nextEscalationDue({ status: t.status, slaStatus: t.sla_status, slaResolutionTarget: t.sla_resolution_target, escalationLevel: level, lastEscalatedAt }, { afterBreachHours, maxLevel })?.toISOString() ?? null;
     }
 
     return NextResponse.json({

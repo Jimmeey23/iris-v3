@@ -104,7 +104,18 @@ export type EscalationTicket = {
   slaStatus: string | null;
   slaResolutionTarget: Date | string | null;
   escalationLevel: number;
+  /** When the previous automatic/manual escalation happened, if any. */
+  lastEscalatedAt?: Date | string | null;
 };
+
+/** No escalation level may follow the previous one (or the breach) in under this many hours. */
+export const MIN_ESCALATION_GAP_HOURS = 6;
+
+/** The configured gap, never below MIN_ESCALATION_GAP_HOURS. */
+export function escalationGapHours(configured: number | null | undefined): number {
+  const n = Number(configured);
+  return Math.max(MIN_ESCALATION_GAP_HOURS, Number.isFinite(n) ? n : 0);
+}
 
 export type EscalationSettings = {
   /** Hours past the target after which a breached ticket escalates. */
@@ -117,8 +128,10 @@ export type EscalationSettings = {
  * Whether a breached ticket is due for escalation at `now`, and to which level. Pure.
  *
  * Ported from v2's applyEscalations: only unresolved breached tickets, only once per
- * level, only while the level cap allows. Level N fires after `afterBreachHours × N`
- * past the target, so consecutive levels are spread out instead of firing together.
+ * level, only while the level cap allows. Level 1 fires `gap` hours past the target; every
+ * later level also waits `gap` hours after the previous escalation, so a ticket found long
+ * after its breach climbs one level per gap instead of all at once. `gap` is never below
+ * MIN_ESCALATION_GAP_HOURS.
  * The manager resolution (reporting manager → department head → admin) happens in SQL;
  * this decides *whether* to escalate.
  */
@@ -132,14 +145,25 @@ export function escalationDecision(
   if (!t.slaResolutionTarget) return { escalate: false, reason: "no-target" };
   const nextLevel = t.escalationLevel + 1;
   if (nextLevel > s.maxLevel) return { escalate: false, reason: "max-level" };
-  const breachMs = now.getTime() - new Date(t.slaResolutionTarget).getTime();
-  if (breachMs < s.afterBreachHours * 3_600_000 * nextLevel) return { escalate: false, reason: "not-due" };
+  const due = nextEscalationDue(t, s);
+  if (!due || now.getTime() < due.getTime()) return { escalate: false, reason: "not-due" };
   return { escalate: true, nextLevel };
+}
+
+/** When the next level becomes due (ignores status / cap checks). */
+export function nextEscalationDue(t: EscalationTicket, s: EscalationSettings): Date | null {
+  if (!t.slaResolutionTarget) return null;
+  const gapMs = escalationGapHours(s.afterBreachHours) * 3_600_000;
+  const fromTarget = new Date(t.slaResolutionTarget).getTime() + gapMs * (t.escalationLevel + 1);
+  const fromLast = t.lastEscalatedAt ? new Date(t.lastEscalatedAt).getTime() + gapMs : 0;
+  return new Date(Math.max(fromTarget, fromLast));
 }
 
 /** Human-readable reason stored on the escalation_log row and the ticket activity. */
 export function escalationReason(level: number, afterHours: number): string {
-  return `Automatic escalation level ${level}: SLA unresolved more than ${afterHours}h past the resolution target.`;
+  return level === 1
+    ? `Automatic escalation level 1: SLA unresolved more than ${afterHours}h past the resolution target.`
+    : `Automatic escalation level ${level}: still unresolved ${afterHours}h after level ${level - 1}.`;
 }
 
 // -----------------------------------------------------------------------------------------

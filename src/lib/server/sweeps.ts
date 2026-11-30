@@ -8,6 +8,8 @@ import {
   SWEEP_LOCAL_GATE_MS,
   SWEEP_WINDOWS,
   escalationDecision,
+  escalationGapHours,
+  MIN_ESCALATION_GAP_HOURS,
   escalationReason,
   sweepClaimKey,
   type SweepJob,
@@ -250,6 +252,7 @@ type EscalationRow = {
   status: string;
   escalation_level: number;
   sla_resolution_target: Date;
+  last_escalated_at: Date | null;
   assignee_id: string | null;
   manager_id: string | null;
   manager_name: string | null;
@@ -287,7 +290,7 @@ export async function applyEscalations({ dry = false }: { dry?: boolean } = {}):
     const n = Number(row?.value);
     return Number.isFinite(n) && n > 0 ? n : fallback;
   };
-  const s = { afterBreachHours: get("ops.escalate_after_breach_hours", 4), maxLevel: get("ops.escalation_max_level", 3) };
+  const s = { afterBreachHours: escalationGapHours(get("ops.escalate_after_breach_hours", MIN_ESCALATION_GAP_HOURS)), maxLevel: get("ops.escalation_max_level", 3) };
 
   const client = await pool.connect();
   let escalated = 0;
@@ -298,6 +301,7 @@ export async function applyEscalations({ dry = false }: { dry?: boolean } = {}):
     const candidates = (
       await client.query<EscalationRow>(
         `select t.id, t.title, t.status, t.escalation_level, t.sla_resolution_target, t.assignee_id,
+                (select max(el.escalated_at) from escalation_log el where el.ticket_id = t.id) as last_escalated_at,
                 m.id  as manager_id, m.name as manager_name,
                 h.id as dept_head_id,
                 l2.id as policy_l2_id,
@@ -327,6 +331,7 @@ export async function applyEscalations({ dry = false }: { dry?: boolean } = {}):
           slaStatus: "breached",
           slaResolutionTarget: t.sla_resolution_target,
           escalationLevel: t.escalation_level,
+          lastEscalatedAt: t.last_escalated_at,
         },
         s,
         new Date(),
