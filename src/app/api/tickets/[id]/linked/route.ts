@@ -14,8 +14,8 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
   try {
     const linked = await withUser(auth.session.user_id, async (c) => {
       const self = (
-        await c.query<{ id: string; ticket_id: string; related: string[] | null }>(
-          "select id, ticket_id, related_ticket_ids as related from iris.tickets where id = $1 or ticket_id = $1",
+        await c.query<{ id: string; ticket_id: string; related: string[] | null; auto: Record<string, string> | null }>(
+          "select id, ticket_id, related_ticket_ids as related, collected_info->'_auto_links' as auto from iris.tickets where id = $1 or ticket_id = $1",
           [id],
         )
       ).rows[0];
@@ -42,6 +42,7 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
         assignee: r.assignee as string | null,
         createdAt: new Date(r.created_at).toISOString(),
         direction: r.outgoing && r.incoming ? "both" : r.outgoing ? "outgoing" : "incoming",
+        autoReason: self.auto?.[r.ticket_id as string] ?? null,
       }));
     });
     if (!linked) return NextResponse.json({ error: "Not found" }, { status: 404 });

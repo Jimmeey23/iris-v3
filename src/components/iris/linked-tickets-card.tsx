@@ -15,6 +15,7 @@ type Linked = {
   assignee: string | null;
   createdAt: string;
   direction: "outgoing" | "incoming" | "both";
+  autoReason: string | null;
 };
 
 const STATUS_CLS: Record<string, string> = {
@@ -96,6 +97,11 @@ export function LinkedTicketsCard({
                     {t.status.replace(/_/g, " ")}
                   </span>
                   {t.direction === "incoming" && <span className="text-[10px] text-muted-foreground">links to this ticket</span>}
+                  {t.autoReason && (
+                    <span className="text-[10px] px-1.5 py-px rounded bg-sky-500/10 text-sky-700 dark:text-sky-300" title="Linked automatically by IRIS">
+                      Auto: {t.autoReason}
+                    </span>
+                  )}
                 </div>
                 <div className="text-[12px] leading-snug truncate mt-0.5">{t.title}</div>
                 <div className="text-[10px] text-muted-foreground truncate">
