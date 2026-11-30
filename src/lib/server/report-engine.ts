@@ -1,5 +1,6 @@
 import "server-only";
 import type { PoolClient } from "pg";
+import { hostedClassReport, trainerFeedbackReport, type Insights } from "./feedback-reports";
 
 /**
  * Real report engine for the Reports library.
@@ -37,6 +38,7 @@ export type ReportResult =
       summary: SummaryItem[];
       note?: string;
       truncated: boolean;
+      insights?: Insights;
       generatedAt: string;
       range: RangeId;
     }
@@ -113,8 +115,9 @@ type ListSpec = { kind: "list"; where?: string; order?: string; aging?: boolean 
 type GroupSpec = { kind: "group"; dim: string; label: string; where?: string; order?: string; having?: string };
 type TrendSpec = { kind: "trend"; bucket: "day" | "week" | "month"; where?: string };
 type CustomSpec = { kind: "custom"; run: (c: PoolClient, days: number | null) => Promise<Omit<Extract<ReportResult, { available: true }>, "available" | "generatedAt" | "range">> };
+type FeedbackSpec = { kind: "feedback"; report: "hosted" | "trainer" };
 type Unavailable = { kind: "unavailable"; reason: string };
-type Spec = ListSpec | GroupSpec | TrendSpec | CustomSpec | Unavailable;
+type Spec = ListSpec | GroupSpec | TrendSpec | CustomSpec | FeedbackSpec | Unavailable;
 
 const NOT_TRACKED = (what: string) => `IRIS doesn't record ${what} yet, so there's nothing real to report.`;
 
@@ -254,6 +257,9 @@ const auditList = (where: string) =>
 const EMAIL_RANGE = "($1::int is null or e.created_at >= now() - make_interval(days => $1::int))";
 
 export const REPORT_SPECS: Record<string, Spec> = {
+  // Feedback intelligence: KPI tiles, sectioned analytics and an AI analysis
+  "RPT-111": { kind: "feedback", report: "hosted" },
+  "RPT-112": { kind: "feedback", report: "trainer" },
   // Ticket operations
   "RPT-001": { kind: "list" },
   "RPT-002": { kind: "group", dim: "t.studio_name", label: "Studio", where: OPEN },
@@ -528,7 +534,7 @@ export function reportAvailability(code: string): { available: boolean; reason?:
   return spec.kind === "unavailable" ? { available: false, reason: spec.reason } : { available: true };
 }
 
-export async function runReport(raw: PoolClient, code: string, range: RangeId, filters: ReportFilters = {}): Promise<ReportResult> {
+export async function runReport(raw: PoolClient, code: string, range: RangeId, filters: ReportFilters = {}, userId: string | null = null): Promise<ReportResult> {
   const c = filteredClient(raw, filters);
   const spec = REPORT_SPECS[code];
   if (!spec) return { available: false, reason: "This report isn't defined yet." };
@@ -538,6 +544,7 @@ export async function runReport(raw: PoolClient, code: string, range: RangeId, f
     spec.kind === "list" ? await runList(c, days, spec)
     : spec.kind === "group" ? await runGroup(c, days, spec)
     : spec.kind === "trend" ? await runTrend(c, days, spec)
+    : spec.kind === "feedback" ? await (spec.report === "hosted" ? hostedClassReport : trainerFeedbackReport)(c, days, RANGE, userId)
     : await spec.run(c, days);
   return {
     available: true,

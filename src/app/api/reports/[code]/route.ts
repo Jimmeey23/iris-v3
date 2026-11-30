@@ -6,6 +6,8 @@ import { EXPORT_FORMATS, exportReport, slug, type ExportFormat } from "@/lib/ser
 import { REPORTS } from "@/lib/iris/reports";
 
 export const dynamic = "force-dynamic";
+// The feedback reports write an AI analysis, which can take a while.
+export const maxDuration = 120;
 
 const RANGE_LABEL: Record<RangeId, string> = { "30d": "Last 30 days", "90d": "Last 90 days", "365d": "Last 12 months", all: "All time" };
 
@@ -33,7 +35,7 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/api/reports/
   const filters: ReportFilters = { studios: list("studio"), departments: list("department"), priorities: list("priority"), statuses: list("status") };
 
   try {
-    const result = await withUser(auth.session.user_id, (c) => runReport(c, code, range, filters));
+    const result = await withUser(auth.session.user_id, (c) => runReport(c, code, range, filters, auth.session.user_id));
     if (!formatParam) return NextResponse.json(result);
     if (!result.available) return NextResponse.json({ error: result.reason }, { status: 409 });
 

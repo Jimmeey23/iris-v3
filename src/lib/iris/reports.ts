@@ -138,6 +138,8 @@ export const REPORTS: ReportItem[] = [
   { code: "RPT-107", name: "Reminder Effectiveness", description: "Effectiveness of reminder notifications", category: "Notifications", type: "summary", dataSource: "tickets", outputFormats: ["pdf", "csv"] },
   { code: "RPT-108", name: "Notification Preferences Report", description: "User notification preferences summary", category: "Notifications", type: "tabular", dataSource: "users", outputFormats: ["xlsx", "csv"] },
   { code: "RPT-109", name: "Communication Channel Usage", description: "Usage by channel (email, WhatsApp, in-app)", category: "Notifications", type: "chart", dataSource: "notifications", outputFormats: ["pdf", "png"], visualizations: ["pie"] },
+  { code: "RPT-111", name: "Hosted Class Feedback Intelligence", description: "Turnout, lead capture, partner and studio performance, guest sentiment and verbatims for hosted classes, with an AI analysis and recommendations", category: "Feedback Intelligence", type: "summary", dataSource: "tickets", outputFormats: ["csv", "xlsx", "pdf", "json"], visualizations: ["kpi", "trend", "bar", "pie"] },
+  { code: "RPT-112", name: "Trainer Feedback Intelligence", description: "Trainer leaderboard, lateness and no-shows, cancelled classes, issue types, studios, assessment scores and staff notes, with an AI analysis and recommendations", category: "Feedback Intelligence", type: "summary", dataSource: "tickets", outputFormats: ["csv", "xlsx", "pdf", "json"], visualizations: ["kpi", "trend", "bar", "pie"] },
   { code: "RPT-110", name: "Notification Failure Report", description: "Failed notification delivery attempts", category: "Notifications", type: "tabular", dataSource: "notifications", outputFormats: ["xlsx", "csv", "pdf"] },
 ];
 

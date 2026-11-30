@@ -9,7 +9,8 @@ export type AiFeature =
   | "ticket_enrich"
   | "email_intake"
   | "pasted_report"
-  | "trainer_analysis";
+  | "trainer_analysis"
+  | "report_insights";
 
 type Usage = {
   input_tokens: number;
