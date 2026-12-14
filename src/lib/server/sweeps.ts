@@ -231,6 +231,7 @@ export async function runSlaSweep({ dry = false }: { dry?: boolean } = {}): Prom
     for (const r of pending.values()) {
       await notifyTicketEventNow(r.event, { id: r.id, title: "" }, null, {
         dedupe: `sla:${new Date(r.target).toISOString()}`,
+        background: true,
       });
     }
     return { breached, atRisk, dry };
@@ -369,6 +370,10 @@ export async function applyEscalations({ dry = false }: { dry?: boolean } = {}):
                   status = case when status in ('open','in_progress','awaiting_response') then 'escalated' else status end,
                   updated_at = now()
             where id = $1 and escalation_level = $4
+              -- Re-check eligibility: it may have been resolved, paused or extended since selection.
+              and status not in ('resolved','closed')
+              and sla_status = 'breached'
+              and not ('info-only' = any(coalesce(tags, '{}')))
             returning id`,
           [t.id, nextLevel, targetId, t.escalation_level],
         );
@@ -392,8 +397,11 @@ export async function applyEscalations({ dry = false }: { dry?: boolean } = {}):
       }
       if (!claimedRow) continue;
       escalated++;
+      // The SLA target is part of the key: after a reopen the ticket can reach the same
+      // level again in a new cycle, and that notice must not be swallowed as a duplicate.
       await notifyTicketEventNow("escalated", { id: t.id, title: t.title, escalationLevel: nextLevel }, null, {
-        dedupe: `escalation:${nextLevel}`,
+        dedupe: `escalation:${nextLevel}:${t.sla_resolution_target ? new Date(t.sla_resolution_target).toISOString() : ""}`,
+        background: true,
       });
     }
     return escalated;

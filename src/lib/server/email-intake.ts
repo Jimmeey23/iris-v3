@@ -536,7 +536,12 @@ async function fileTicket(i: {
       await c.query("update tickets set sla_response_target = $2, sla_resolution_target = $3 where id = $1", [id, t.slaResponseTarget, t.slaResolutionTarget]);
     }
     await applyInfoOnlyPolicy(c, id);
-    await autoLinkTicket(c, id);
+    // Savepoint: an auto-link failure (e.g. a deadlock) must not abort the transaction
+    // and silently roll back the ticket itself.
+    await c.query("savepoint auto_link");
+    const linked = await autoLinkTicket(c, id);
+    if (!linked.length) await c.query("rollback to savepoint auto_link");
+    else await c.query("release savepoint auto_link");
     return id;
   });
 }

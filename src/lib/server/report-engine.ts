@@ -51,12 +51,18 @@ const ROW_LIMIT = 2000;
 
 // ── Shared SQL ──────────────────────────────────────────────────────────────
 const OPEN = "t.status not in ('closed','resolved')";
-const BREACHED = "(t.sla_resolution_target is not null and coalesce(t.resolved_at, now()) > t.sla_resolution_target)";
-const RES_H = "extract(epoch from (t.resolved_at - t.created_at)) / 3600";
-const IN_SLA_PCT = `round(100.0 * count(*) filter (where t.resolved_at is not null and t.resolved_at <= t.sla_resolution_target)
-  / nullif(count(*) filter (where t.resolved_at is not null and t.sla_resolution_target is not null), 0), 1)`;
-const FR_H = "extract(epoch from (t.first_response_at - t.created_at)) / 3600";
-const FR_ON_TIME = "(t.first_response_at <= t.sla_response_target)";
+/**
+ * Tickets that carry real SLA work. Information-only tickets (filed closed at creation)
+ * and imported legacy tickets (closed in bulk on import) are left out of SLA,
+ * resolution-time and response-time metrics; they still count in volume reports.
+ */
+const SLA_WORK = "not ('info-only' = any(coalesce(t.tags, '{}')) or coalesce(t.metadata->>'legacy_import', '') = 'true')";
+const BREACHED = `(${SLA_WORK} and t.sla_resolution_target is not null and coalesce(t.resolved_at, now()) > t.sla_resolution_target)`;
+const RES_H = `(case when ${SLA_WORK} then extract(epoch from (t.resolved_at - t.created_at)) / 3600 end)`;
+const IN_SLA_PCT = `round(100.0 * count(*) filter (where ${SLA_WORK} and t.resolved_at is not null and t.resolved_at <= t.sla_resolution_target)
+  / nullif(count(*) filter (where ${SLA_WORK} and t.resolved_at is not null and t.sla_resolution_target is not null), 0), 1)`;
+const FR_H = `(case when ${SLA_WORK} then extract(epoch from (t.first_response_at - t.created_at)) / 3600 end)`;
+const FR_ON_TIME = `(${SLA_WORK} and t.first_response_at <= t.sla_response_target)`;
 /** Response-time breakdown by any dimension; only tickets with a recorded first response count. */
 const responseBy = (dim: string, label: string, order = "avg_h desc nulls last"): CustomSpec =>
   table(
@@ -316,7 +322,7 @@ export const REPORT_SPECS: Record<string, Spec> = {
     `select bucket, count(*)::int as tickets from (
        select case when h < 0.25 then '1. Under 15 min' when h < 1 then '2. 15–60 min' when h < 4 then '3. 1–4h'
                    when h < 24 then '4. 4–24h' else '5. Over a day' end as bucket
-         from (select ${FR_H} as h from v_tickets_full t where ${RANGE} and t.first_response_at is not null) x) y
+         from (select ${FR_H} as h from v_tickets_full t where ${RANGE} and t.first_response_at is not null and ${SLA_WORK}) x) y
       group by 1 order by 1`,
     ["First response", "Tickets"],
     { chart: "bar" },
@@ -325,7 +331,7 @@ export const REPORT_SPECS: Record<string, Spec> = {
     `select bucket, count(*)::int as tickets from (
        select case when h < 4 then '1. Under 4h' when h < 24 then '2. 4–24h' when h < 72 then '3. 1–3 days'
                    when h < 168 then '4. 3–7 days' else '5. Over a week' end as bucket
-         from (select ${RES_H} as h from v_tickets_full t where ${RANGE} and t.resolved_at is not null) x) y
+         from (select ${RES_H} as h from v_tickets_full t where ${RANGE} and t.resolved_at is not null and ${SLA_WORK}) x) y
       group by 1 order by 1`,
     ["Resolution time", "Tickets"],
     { chart: "bar" },

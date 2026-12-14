@@ -53,6 +53,17 @@ const obj = (v: unknown): Record<string, unknown> =>
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 /** Neither upstream sends a denominator; the nearest conventional ceiling is used. */
 const ceilingFor = (v: number) => (v <= 5 ? 5 : v <= 10 ? 10 : 100);
+/**
+ * A Fillout question's ceiling from its type, so a 4 on a 1-10 scale scores 40%, not 4/5.
+ * Only free number inputs (no fixed scale) fall back to the nearest conventional ceiling.
+ */
+const FILLOUT_CEILING: Record<string, number> = {
+  StarRating: 5, Rating: 5, OpinionScale: 10, ScaleRating: 10, NumberRating: 10, Slider: 100,
+};
+const filloutCeiling = (type: string, v: number) => {
+  const c = FILLOUT_CEILING[type];
+  return c && v <= c ? c : ceilingFor(v);
+};
 const prettyLabel = (key: string) =>
   (key.replace(/^score/, "").replace(/[_-]+/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2").trim() || key).replace(/^./, (c) => c.toUpperCase());
 
@@ -138,7 +149,7 @@ export function normaliseFilloutSubmission(raw: unknown, source: ReviewSource): 
   );
   const rubric: RubricRow[] = scored.map((a) => {
     const n = Number(a.value);
-    const weightage = ceilingFor(n);
+    const weightage = filloutCeiling(a.type, n);
     return { category: a.name.replace(/^[^\p{L}\p{N}]+/u, "").trim() || a.name, score: n, weightage, pct: Math.round((n / weightage) * 100) };
   });
   const score = rubric.length ? Math.round(rubric.reduce((n, x) => n + x.pct, 0) / rubric.length) : null;
@@ -224,7 +235,7 @@ export async function saveReview(c: PoolClient, review: NormalisedReview, studio
         JSON.stringify({
           id: review.sourceRef,
           title: `Trainer assessment · ${name}${review.sessionName ? ` · ${review.sessionName}` : ""}`,
-          score: review.score ?? 0, band: review.band || b.band, bandTone: b.tone, studio,
+          score: review.score ?? null, band: review.band || b.band, bandTone: b.tone, studio,
           rubric: review.rubric, answers: review.answers, evaluator: review.evaluator,
           strengths: review.strengths, improvements: review.improvements, coachingPlan: review.coachingPlan,
           sessionName: review.sessionName, sourceLabel: review.sourceLabel, submittedAt: when, createdAt: when,

@@ -21,6 +21,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 const STATUSES: TicketStatus[] = ["open", "in_progress", "awaiting_response", "escalated", "resolved", "closed"];
+// Matches the escalation ladder (L0 owner -> L3 admin).
+const MAX_ESCALATION_LEVEL = 3;
 const PRIORITIES = ["P0", "P1", "P2", "P3"] as const;
 
 const sel =
@@ -37,11 +39,16 @@ export function AdminTicketControls({
   ticket,
   onStatus,
   onDeleted,
+  infoOnly: infoOnlyProp,
 }: {
   ticket: Ticket;
   onStatus: (s: TicketStatus) => void;
   onDeleted: () => void;
+  infoOnly?: boolean;
 }) {
+  // Info-only tickets (hosted class / trainer feedback) have no SLA, resolution,
+  // escalation or reopen: only edit/unlock/delete stay available.
+  const infoOnly = infoOnlyProp ?? (ticket.tags ?? []).includes("info-only");
   const [busy, setBusy] = React.useState(false);
   const [editing, setEditing] = React.useState(false);
   const [confirmDelete, setConfirmDelete] = React.useState(false);
@@ -75,7 +82,7 @@ export function AdminTicketControls({
         <Button size="sm" variant="outline" className="h-7 text-[11px]" disabled={busy} onClick={() => setEditing(true)}>
           <Pencil className="w-3 h-3 mr-1" /> Edit details
         </Button>
-        {closed ? (
+        {infoOnly ? null : closed ? (
           <Button size="sm" variant="outline" className="h-7 text-[11px]" disabled={busy} onClick={() => run({ status: "open" }, "Ticket reopened")}>
             <RotateCcw className="w-3 h-3 mr-1" /> Reopen
           </Button>
@@ -100,13 +107,13 @@ export function AdminTicketControls({
             </Button>
           </>
         )}
-        <Button
-          size="sm" variant="outline" className="h-7 text-[11px]" disabled={busy || level >= 5 || closed}
+        {!infoOnly && <Button
+          size="sm" variant="outline" className="h-7 text-[11px]" disabled={busy || level >= MAX_ESCALATION_LEVEL || closed}
           onClick={() => run({ escalationLevel: level + 1, status: "escalated" }, `Escalated to level ${level + 1}`)}
         >
           <ArrowUpCircle className="w-3 h-3 mr-1" /> Escalate{level ? ` (L${level})` : ""}
-        </Button>
-        {level > 0 && (
+        </Button>}
+        {!infoOnly && level > 0 && (
           <Button
             size="sm" variant="outline" className="h-7 text-[11px]" disabled={busy}
             onClick={() =>
@@ -136,6 +143,9 @@ export function AdminTicketControls({
         </Button>
       </div>
 
+      {infoOnly ? (
+        <p className="text-[11px] text-muted-foreground">For information only: no status, priority, SLA or escalation.</p>
+      ) : (
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
         <label className="text-[10px] text-muted-foreground">
           Status
@@ -163,6 +173,7 @@ export function AdminTicketControls({
             }} />
         </label>
       </div>
+      )}
 
       {editing && <EditDialog ticket={ticket} onClose={() => setEditing(false)} onSave={(c) => run(c, "Ticket updated")} />}
 

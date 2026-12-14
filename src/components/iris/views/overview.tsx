@@ -15,6 +15,8 @@ import { MetricDrilldown, METRICS, dailySeries, weekTrend, type MetricId } from 
 import { IssueHotspots } from "../issue-hotspots";
 
 const DONE = new Set(["resolved", "closed"]);
+// Info-only tickets (hosted class / trainer feedback) have no SLA or resolution.
+const isInfo = (t: { tags?: string[] }) => (t.tags ?? []).includes("info-only");
 import { cn } from "@/lib/utils";
 import {
   Ticket as TicketIcon, AlertTriangle, Clock, CheckCircle2, TrendingUp,
@@ -44,14 +46,14 @@ export function OverviewView() {
     };
     const day = 86400_000;
     const since30 = Date.now() - 30 * day;
-    const resolved30 = list.filter((t) => t.resolvedAt && new Date(t.resolvedAt).getTime() >= since30 && t.slaResolutionTarget);
+    const resolved30 = list.filter((t) => !isInfo(t) && t.resolvedAt && new Date(t.resolvedAt).getTime() >= since30 && t.slaResolutionTarget);
     const within = resolved30.filter((t) => new Date(t.resolvedAt!).getTime() <= new Date(t.slaResolutionTarget!).getTime()).length;
     const sla = resolved30.length ? Math.round((within / resolved30.length) * 1000) / 10 : null;
     const responded = list.filter((t) => t.firstResponseAt && new Date(t.createdAt).getTime() >= since30);
     const avgFirstResponseH = responded.length
       ? responded.reduce((n, t) => n + (new Date(t.firstResponseAt!).getTime() - new Date(t.createdAt).getTime()), 0) / responded.length / 3_600_000
       : null;
-    const resolvedRecent = list.filter((t) => t.resolvedAt && new Date(t.resolvedAt).getTime() >= since30);
+    const resolvedRecent = list.filter((t) => !isInfo(t) && t.resolvedAt && new Date(t.resolvedAt).getTime() >= since30);
     const avgResolveH = resolvedRecent.length
       ? resolvedRecent.reduce((n, t) => n + (new Date(t.resolvedAt!).getTime() - new Date(t.createdAt).getTime()), 0) / resolvedRecent.length / 3_600_000
       : null;
@@ -62,7 +64,7 @@ export function OverviewView() {
       return {
         day: new Date(from).toLocaleDateString("en-IN", { day: "numeric", month: "short" }),
         created: list.filter((t) => inDay(t.createdAt)).length,
-        resolved: list.filter((t) => inDay(t.resolvedAt)).length,
+        resolved: list.filter((t) => !isInfo(t) && inDay(t.resolvedAt)).length,
       };
     });
     return {
@@ -83,7 +85,7 @@ export function OverviewView() {
     const ms = (d?: string | Date | null) => (d ? new Date(d).getTime() : NaN);
     const since30 = Date.now() - 30 * 86400_000;
     const active30 = list.some((t) => ms(t.createdAt) >= since30 || ms(t.resolvedAt) >= since30) || list.some((t) => !DONE.has(t.status));
-    const resolved = list.filter((t) => t.resolvedAt);
+    const resolved = list.filter((t) => !isInfo(t) && t.resolvedAt);
     const withTarget = resolved.filter((t) => t.slaResolutionTarget);
     const within = withTarget.filter((t) => ms(t.resolvedAt) <= ms(t.slaResolutionTarget)).length;
     const responded = list.filter((t) => t.firstResponseAt);
@@ -99,7 +101,7 @@ export function OverviewView() {
       return {
         day: new Date(from).toLocaleDateString("en-IN", { month: "short", year: "2-digit" }),
         created: list.filter((t) => inM(t.createdAt)).length,
-        resolved: list.filter((t) => inM(t.resolvedAt)).length,
+        resolved: list.filter((t) => !isInfo(t) && inM(t.resolvedAt)).length,
       };
     });
     return {
@@ -140,7 +142,7 @@ export function OverviewView() {
     return STUDIOS.map((s) => ({
       name: s.name.split(" ")[0], studio: s.name,
       tickets: ALL_TICKETS.filter((t) => t.studioCode === s.code).length,
-      resolved: ALL_TICKETS.filter((t) => t.studioCode === s.code && DONE.has(t.status)).length,
+      resolved: ALL_TICKETS.filter((t) => t.studioCode === s.code && DONE.has(t.status) && !isInfo(t)).length,
     }));
   }, [dataVersion]);
 
@@ -176,7 +178,7 @@ export function OverviewView() {
     const topCat = [...catCount.entries()].sort((a, b) => b[1] - a[1])[0];
     const today = new Date(); today.setHours(0, 0, 0, 0);
     const raisedToday = ALL_TICKETS.filter((t) => new Date(t.createdAt) >= today).length;
-    const resolvedToday = ALL_TICKETS.filter((t) => t.resolvedAt && new Date(t.resolvedAt) >= today).length;
+    const resolvedToday = ALL_TICKETS.filter((t) => !isInfo(t) && t.resolvedAt && new Date(t.resolvedAt) >= today).length;
     const items: { label: string; value: string; emphasize?: boolean }[] = [
       { label: "Open now", value: String(live.open.value), emphasize: true },
       { label: "Raised today", value: String(raisedToday) },

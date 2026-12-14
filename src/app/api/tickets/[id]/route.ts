@@ -183,7 +183,7 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
     const ticket = await withUser(auth.session.user_id, async (c) => {
       const cur = (
         await c.query(
-          "select metadata, status, priority, assignee_id, assignee_ids, department_codes, escalation_level, sla_status, created_at, resolution_summary, category, subcategory from tickets where id = $1 for update",
+          "select metadata, status, priority, assignee_id, assignee_ids, department_codes, escalation_level, sla_status, created_at, resolution_summary, category, subcategory, tags, iris.sla_clock_start(created_at, metadata) as clock_start from tickets where id = $1 for update",
           [id],
         )
       ).rows[0];
@@ -196,6 +196,19 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
       }
       if (!isAdmin && cur.metadata?.legacy_import && (b.status !== undefined || b.extendSlaHours !== undefined || b.slaStatus !== undefined)) {
         throw Object.assign(new Error("Imported legacy tickets are closed and read-only"), { code: "P0001" });
+      }
+      // Information-only tickets (Hosted Class / Trainer Feedback) have no lifecycle:
+      // no reopening, no priority/SLA and no escalation. Recategorising out of the
+      // info-only categories (admin) is the way to make one a live ticket again.
+      const infoOnly = Array.isArray(cur.tags) && cur.tags.includes("info-only");
+      const recategorising = typeof b.category === "string" && b.category.trim() && b.category.trim() !== cur.category;
+      if (
+        infoOnly &&
+        !recategorising &&
+        (b.status !== undefined || b.priority !== undefined || b.escalationLevel !== undefined ||
+          b.slaStatus !== undefined || b.extendSlaHours !== undefined || b.slaResolutionTarget !== undefined)
+      ) {
+        throw Object.assign(new Error("This ticket is for information only: it has no status, SLA or escalation to change"), { code: "P0001" });
       }
       // Resolving needs a resolution summary: sent with this request or already on the ticket.
       // Closing straight from a live status resolves it too, so it needs the same summary.
@@ -232,7 +245,8 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
         const def = slaRes.rows[0];
         if (def) {
           const targets = computeSlaTargets({
-            createdAt: cur.created_at ? new Date(cur.created_at) : new Date(),
+            // Count from the SLA clock start: the reopen, when the ticket was reopened.
+            createdAt: cur.clock_start ? new Date(cur.clock_start) : cur.created_at ? new Date(cur.created_at) : new Date(),
             responseTargetMins: Number(def.response_target_mins),
             resolutionTargetMins: Number(def.resolution_target_mins),
             responseTargetDays: def.response_target_days,
@@ -243,7 +257,7 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
           // Keep time already granted through approved extension requests.
           const approvedHours = Number(
             (
-              await c.query("select coalesce(sum(hours), 0) as h from sla_extension_requests where ticket_id = $1 and status = 'approved'", [id])
+              await c.query("select coalesce(sum(hours), 0) as h from sla_extension_requests where ticket_id = $1 and status = 'approved' and coalesce(decided_at, created_at) >= $2", [id, cur.clock_start ?? cur.created_at])
             ).rows[0]?.h ?? 0,
           );
           let resolutionTarget = new Date(targets.slaResolutionTarget);

@@ -1,3 +1,4 @@
+import { applyInfoOnlyPolicy } from "@/lib/server/info-only";
 import { NextResponse, type NextRequest } from "next/server";
 import { withUser } from "@/lib/server/db";
 import { dbError, requireSession } from "@/lib/server/auth";
@@ -47,6 +48,8 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/tickets
       await withUser(session.user_id, async (c) => {
         if (action === "accept") {
           await c.query("update iris.tickets set category = $2, subcategory = $3 where id = $1", [id, s.category, s.subcategory]);
+          // Moving into Hosted Class / Trainer Feedback files it as information only.
+          await applyInfoOnlyPolicy(c, id);
         }
         await c.query(
           `update iris.tickets

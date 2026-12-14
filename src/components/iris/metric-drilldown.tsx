@@ -39,7 +39,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   critical: { id: "critical", label: "Critical", description: "Open P0 tickets", match: (t) => isOpen(t) && t.priority === "P0", dateOf: (t) => t.createdAt, filters: { priority: ["P0"] } },
   escalated: { id: "escalated", label: "Escalated", description: "Open tickets escalated past their first owner", match: (t) => isOpen(t) && (t.status === "escalated" || (t.escalationLevel ?? 0) > 0), dateOf: (t) => t.createdAt, view: "escalations" },
   overdue: { id: "overdue", label: "Overdue", description: "Open tickets past their SLA resolution target", match: (t) => isOpen(t) && t.slaStatus === "breached", dateOf: (t) => t.slaResolutionTarget ?? t.createdAt, filters: { slaStatus: ["breached"] } },
-  resolved: { id: "resolved", label: "Resolved", description: "Resolved or closed, by the day it was resolved", match: (t) => DONE.has(t.status), dateOf: (t) => t.resolvedAt ?? t.updatedAt, filters: { status: ["resolved", "closed"] } },
+  resolved: { id: "resolved", label: "Resolved", description: "Resolved or closed, by the day it was resolved", match: (t) => DONE.has(t.status) && !(t.tags ?? []).includes("info-only"), dateOf: (t) => t.resolvedAt ?? t.updatedAt, filters: { status: ["resolved", "closed"] } },
   mine: { id: "mine", label: "My Queue", description: "Open tickets you own", match: (t, me) => isOpen(t) && (t.assigneeId === me || (t.assigneeIds ?? []).includes(me)), dateOf: (t) => t.createdAt, view: "my_tickets" },
 };
 

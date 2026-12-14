@@ -132,6 +132,10 @@ export function SmartBulkActions({
   );
 }
 
+function isInfoOnly(t: Ticket) {
+  return (t.tags ?? []).includes("info-only");
+}
+
 function BulkActionsModal({
   selectedTickets, suggestedAssignee, topCategory, onApply, onCancel,
 }: {
@@ -148,9 +152,9 @@ function BulkActionsModal({
   const [priority, setPriority] = React.useState<Priority>("P2");
   const [status, setStatus] = React.useState<TicketStatus>("in_progress");
   const [comment, setComment] = React.useState("");
+  const [closeSummary, setCloseSummary] = React.useState("");
 
   const handleApply = async () => {
-    const count = selectedTickets.length;
     let msg = "";
     if (tab === "link") {
       setLinking(true);
@@ -174,6 +178,19 @@ function BulkActionsModal({
       toast.error("Write the comment first");
       return;
     }
+    if (tab === "close" && !closeSummary.trim()) {
+      toast.error("Write the resolution summary first");
+      return;
+    }
+    const summary = closeSummary.trim();
+    // Info-only tickets have no status, priority or resolution: skip them.
+    const skipInfoOnly = tab === "status" || tab === "priority" || tab === "close";
+    const targets = skipInfoOnly ? selectedTickets.filter((t) => !isInfoOnly(t)) : selectedTickets;
+    const skipped = selectedTickets.length - targets.length;
+    if (targets.length === 0) {
+      toast.error(`Skipped ${skipped} info-only ticket${skipped === 1 ? "" : "s"}: nothing to apply`);
+      return;
+    }
     const send = (t: Ticket) =>
       tab === "assign" ? api(`/api/tickets/${t.id}`, { method: "PATCH", json: { assigneeId } })
       : tab === "priority" ? api(`/api/tickets/${t.id}`, { method: "PATCH", json: { priority } })
@@ -181,14 +198,18 @@ function BulkActionsModal({
       : tab === "comment" ? api(`/api/tickets/${t.id}/comments`, { method: "POST", json: { content: note } })
       : api(`/api/tickets/${t.id}`, {
           method: "PATCH",
-          json: { status: "closed", ...(t.resolutionSummary ? {} : { resolutionSummary: "Closed in bulk from the ticket list." }) },
+          json: { status: "closed", ...(t.resolutionSummary ? {} : { resolutionSummary: summary }) },
         });
     setLinking(true);
-    const results = await Promise.allSettled(selectedTickets.map(send));
+    // Sequential chunks keep us under the per-minute API rate limit.
+    const results: PromiseSettledResult<unknown>[] = [];
+    for (let i = 0; i < targets.length; i += 10) {
+      results.push(...(await Promise.allSettled(targets.slice(i, i + 10).map(send))));
+    }
     setLinking(false);
     const ok = results.filter((r) => r.status === "fulfilled").length;
     const failed = results
-      .map((r, i) => (r.status === "rejected" ? `${selectedTickets[i].ticketId}: ${r.reason instanceof Error ? r.reason.message : "failed"}` : null))
+      .map((r, i) => (r.status === "rejected" ? `${targets[i].ticketId}: ${r.reason instanceof Error ? r.reason.message : "failed"}` : null))
       .filter(Boolean) as string[];
     await loadTickets().catch(() => undefined);
     bumpData();
@@ -198,7 +219,8 @@ function BulkActionsModal({
       : tab === "status" ? `Status set to ${status.replace(/_/g, " ")}`
       : tab === "comment" ? "Comment added"
       : "Closed";
-    msg = `${what}: ${ok} of ${count} ticket${count === 1 ? "" : "s"}`;
+    msg = `${what}: ${ok} of ${targets.length} ticket${targets.length === 1 ? "" : "s"}`;
+    if (skipped) msg += `. Skipped ${skipped} info-only`;
     if (failed.length) {
       toast.error(`${msg}. ${failed.length} failed`, { description: failed.slice(0, 4).join(" · ") });
       if (ok === 0) return;
@@ -376,11 +398,22 @@ function BulkActionsModal({
                     Close {selectedTickets.length} ticket{selectedTickets.length === 1 ? "" : "s"}?
                   </div>
                   <div className="text-[11px] text-muted-foreground mt-1">
-                    All selected tickets will be marked as closed. A resolution note will be added automatically.
-                    Each ticket can be reopened afterwards from its own page.
+                    All selected tickets will be marked as closed. Info-only tickets are skipped.
+                    The summary below is used for tickets that have no resolution summary yet.
                   </div>
                 </div>
               </div>
+            </div>
+            <div>
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">
+                Resolution summary (required)
+              </div>
+              <textarea
+                value={closeSummary}
+                onChange={(e) => setCloseSummary(e.target.value)}
+                placeholder="What was done to resolve these tickets?"
+                className="w-full min-h-[80px] p-2 rounded-md border border-border bg-background text-[12px] resize-y"
+              />
             </div>
           </div>
         )}
@@ -415,7 +448,7 @@ function BulkActionsModal({
         <Button
           className="h-8 text-[12px]"
           onClick={() => void handleApply()}
-          disabled={linking || (tab === "assign" && !assigneeId) || (tab === "link" && selectedTickets.length < 2) || (tab === "comment" && !comment.trim())}
+          disabled={linking || (tab === "assign" && !assigneeId) || (tab === "link" && selectedTickets.length < 2) || (tab === "comment" && !comment.trim()) || (tab === "close" && !closeSummary.trim())}
         >
           <CheckCircle2 className="w-3 h-3 mr-1.5" />
           Apply to {selectedTickets.length} ticket{selectedTickets.length === 1 ? "" : "s"}

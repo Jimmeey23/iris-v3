@@ -1,6 +1,6 @@
 import "server-only";
 import type { PoolClient } from "pg";
-import { pool, withUser } from "./db";
+import { mainPool as pool, withUserMain as withUser } from "./db";
 import { enqueueEmail } from "./outbox";
 import { mailConfigured } from "./mail-core";
 import { runHealthChecks } from "./health-checks";
@@ -56,14 +56,16 @@ export async function buildDigest(c: PoolClient, role: string, scopeLabel: strin
   const one = async (sql: string) => (await c.query(sql)).rows[0];
   const all = async (sql: string) => (await c.query(sql)).rows;
   const OPEN = "status not in ('resolved','closed')";
+  // Information-only and imported legacy tickets are filed closed: not resolutions.
+  const REAL = "not ('info-only' = any(coalesce(tags, '{}')) or coalesce(metadata->>'legacy_import', '') = 'true')";
 
   const k = await one(`
     select count(*) filter (where created_at >= now() - interval '7 days')::int as created,
            count(*) filter (where created_at >= now() - interval '14 days' and created_at < now() - interval '7 days')::int as created_prev,
-           count(*) filter (where resolved_at >= now() - interval '7 days')::int as resolved,
+           count(*) filter (where resolved_at >= now() - interval '7 days' and ${REAL})::int as resolved,
            count(*) filter (where ${OPEN})::int as open_now,
            count(*) filter (where ${OPEN} and sla_resolution_target < now())::int as breached_open,
-           round(avg(extract(epoch from (resolved_at - created_at)) / 3600) filter (where resolved_at >= now() - interval '7 days')::numeric, 1) as avg_res_h,
+           round(avg(extract(epoch from (resolved_at - created_at)) / 3600) filter (where resolved_at >= now() - interval '7 days' and ${REAL})::numeric, 1) as avg_res_h,
            round(avg(extract(epoch from (first_response_at - created_at)) / 3600) filter (where first_response_at >= now() - interval '7 days')::numeric, 1) as avg_fr_h,
            count(*) filter (where first_response_at >= now() - interval '7 days')::int as responded
       from tickets where title not like '[Recurrence check%'`);

@@ -26,7 +26,7 @@ const COLS: Col[] = [
   { key: "aging", label: "> 7 days", hint: "Open for more than a week", tone: "amber", test: (t, now) => !DONE.has(t.status) && now - new Date(t.createdAt).getTime() > 7 * DAY },
   { key: "breached", label: "Past SLA", hint: "Open and past the resolution target", tone: "rose", test: (t) => !DONE.has(t.status) && t.slaStatus === "breached" },
   { key: "escalated", label: "Escalated", hint: "Escalated past the first owner", tone: "rose", test: (t) => t.status === "escalated" },
-  { key: "closed30", label: "Closed 30d", hint: "Resolved or closed in the last 30 days", tone: "emerald", test: (t, now) => DONE.has(t.status) && !!t.resolvedAt && now - new Date(t.resolvedAt).getTime() < 30 * DAY },
+  { key: "closed30", label: "Closed 30d", hint: "Resolved or closed in the last 30 days", tone: "emerald", test: (t, now) => DONE.has(t.status) && !(t.tags ?? []).includes("info-only") && !!t.resolvedAt && now - new Date(t.resolvedAt).getTime() < 30 * DAY },
 ];
 
 const TONE: Record<Col["tone"], string[]> = {

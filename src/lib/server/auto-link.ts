@@ -51,6 +51,8 @@ export async function autoLinkTicket(c: PoolClient, ticketId: string): Promise<s
           and t.created_at between s.created_at - make_interval(days => ${WINDOW_DAYS}) and s.created_at + make_interval(days => ${WINDOW_DAYS})
           and not (t.ticket_id = any(coalesce(s.related_ticket_ids, '{}')))
           and not ('trainer-assessment' = any(coalesce(t.tags, '{}')))
+          -- Trainer Feedback is admin-only: never link it to a ticket others can see.
+          and (coalesce(t.category, '') = 'Trainer Feedback') = (coalesce(s.category, '') = 'Trainer Feedback')
           and (
                (${s.equipment} is not null and ${t.equipment} = ${s.equipment} and t.studio_code = s.studio_code)
             or (${s.area} is not null and ${t.area} = ${s.area} and t.studio_code = s.studio_code)

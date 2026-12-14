@@ -35,6 +35,7 @@ export async function GET() {
         createdAt: new Date(r.created_at).toISOString(),
         submittedAt: new Date(at).toISOString(),
         score: Number(r.score ?? p.score ?? 0),
+        unscored: r.score == null && p.score == null,
         evaluator: p.evaluator ?? "Not recorded",
         title: p.title ?? "Trainer assessment",
         band: r.band ?? p.band ?? "",

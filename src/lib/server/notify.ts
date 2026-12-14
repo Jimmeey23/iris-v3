@@ -1,7 +1,7 @@
 import "server-only";
 import { after } from "next/server";
 import type { PoolClient } from "pg";
-import { pool } from "./db";
+import { pool as requestPool, mainPool } from "./db";
 import { sendMail, mailConfigured } from "./mailer";
 import { enqueueEmail, deliverPending } from "./outbox";
 import { RULE_EVENT, statusEvent, type NotifyEvent } from "@/lib/iris/notify-events";
@@ -35,6 +35,8 @@ export type NotifyExtra = {
   watcherEmployeeIds?: string[];
   /** Overrides the dedupe discriminator (default: minute bucket; unique per call for assignment events). */
   dedupe?: string;
+  /** Background job (sweeps): always the real database, never a sandbox request's. */
+  background?: boolean;
   /** SLA extension request context (requested / decided events). */
   extension?: {
     hours: number;
@@ -111,7 +113,7 @@ async function logFailure(event: string, ticketId: string, err: unknown) {
   const message = err instanceof Error ? err.message : String(err);
   console.error(`[notify] ${event} ${ticketId}: ${message}`);
   try {
-    await pool.query("select iris.log_app_event('error', 'notify', $1, $2::jsonb)", [
+    await requestPool.query("select iris.log_app_event('error', 'notify', $1, $2::jsonb)", [
       `Notification failed: ${event}`,
       JSON.stringify({ ticketId, error: message }),
     ]);
@@ -135,7 +137,7 @@ async function deliver(
   actor: NotifyActor,
   extra: NotifyExtra,
 ): Promise<DeliverSummary | null> {
-  const client = await pool.connect();
+  const client = await (extra.background ? mainPool : requestPool).connect();
   try {
     await client.query("set search_path = iris, public");
     const ruleName = RULE_EVENT[event];

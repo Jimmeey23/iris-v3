@@ -25,6 +25,13 @@ export function isInfoOnlySubcategory(subcategory: string | null | undefined, ca
   return !(new RegExp(NO_SHOW_PATTERN, "i").test(all) && new RegExp(CANCELLED_PATTERN, "i").test(all));
 }
 
+/**
+ * Words that mark a hosted-class ticket as a real problem to resolve (payment, booking,
+ * access...), not feedback. Such tickets are never moved into Hosted Class Feedback.
+ */
+const PROBLEM_PATTERN =
+  "pay|refund|charge|invoice|book(ing)?|cancel|fail|error|not work|broken|can.?t|unable|access|login|complain|injur";
+
 const NOTE = "For information only. Shared with the owners to read; no resolution or SLA tracked in IRIS.";
 
 /**
@@ -36,18 +43,19 @@ const NOTE = "For information only. Shared with the owners to read; no resolutio
 export async function applyInfoOnlyPolicy(c: PoolClient, ticketId: string): Promise<boolean> {
   // The classifier sometimes files hosted class feedback under Class Experience
   // (e.g. "Attendance for Workshops"). A title naming a hosted class is the stronger
-  // signal: move it to Brand Feedback > Hosted Class Feedback first. Internal ops
-  // (Hosted Class / Event Lead Capture) is left alone.
+  // signal: move it to Brand Feedback > Hosted Class Feedback first. Only feedback-like
+  // categories are moved, and never when the text describes a problem to resolve.
   const moved = await c.query(
     `update tickets
         set category = 'Brand Feedback', subcategory = 'Hosted Class Feedback'
       where id = $1
         and title ilike '%hosted class%'
-        and coalesce(category, '') <> 'Internal Operations & Admin'
+        and (category = 'Class Experience' or category ilike '%feedback%')
+        and concat_ws(' ', title, description) !~* $2
         and subcategory is distinct from 'Hosted Class Feedback'
         and status not in ('resolved', 'closed')
       returning id`,
-    [ticketId],
+    [ticketId, PROBLEM_PATTERN],
   );
   const { rowCount } = await c.query(
     `update tickets

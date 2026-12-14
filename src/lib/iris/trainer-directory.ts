@@ -37,6 +37,8 @@ export type Assessment = {
   createdAt: string;
   submittedAt: string;
   score: number;
+  /** True when the submission had no scored answers: `score` is 0 and must not be averaged. */
+  unscored?: boolean;
   evaluator: string;
   title: string;
   band: string;
@@ -350,7 +352,8 @@ export function buildTrainerProfiles(
       .map(([studio, count]) => ({ studio, count }))
       .sort((a, b) => b.count - a.count || a.studio.localeCompare(b.studio));
     const scored = assessedBy.get(name) ?? [];
-    const avgScore = scored.length ? Math.round(scored.reduce((n, a) => n + a.score, 0) / scored.length) : null;
+    const withScore = scored.filter((a) => !a.unscored);
+    const avgScore = withScore.length ? Math.round(withScore.reduce((n, a) => n + a.score, 0) / withScore.length) : null;
     const trainerBand = avgScore === null ? null : performanceBand(avgScore);
     const feedbackRows: FeedbackRow[] = feedbackTickets.map((t) => ({
       id: t.id,

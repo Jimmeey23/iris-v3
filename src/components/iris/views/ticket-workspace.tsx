@@ -458,10 +458,10 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
                     <TicketFormFieldsCard info={ticket.collectedInfo} />
                   )}
                   {/* Bike / microphone recurrence check: outcome buttons, or the schedule on the original */}
-                  <RecurrencePanel key={`${ticket.id}:${ticket.status}`} ticketId={ticket.id} readOnly={readOnly} />
+                  {!infoOnly && <RecurrencePanel key={`${ticket.id}:${ticket.status}`} ticketId={ticket.id} readOnly={readOnly} />}
 
                   {/* AI Resolution Suggestions - auto-matched KB articles, similar tickets, template */}
-                  <AIResolutionSuggestions ticket={ticket} />
+                  {!infoOnly && <AIResolutionSuggestions ticket={ticket} />}
 
                   {/* AI Investigation Panel */}
                   <div className="iris-card iris-ai-border p-4">
@@ -473,14 +473,11 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
                         <div className="text-[13px] font-semibold">AI Investigation</div>
                         <div className="text-[10px] text-muted-foreground">Performed by IRIS Investigation Agent</div>
                       </div>
-                      <div className="ml-auto text-[10px] font-semibold text-violet-600 dark:text-violet-400 bg-violet-500/10 px-2 py-0.5 rounded">
-                        92% Confidence
-                      </div>
                     </div>
                     <div className="text-[12px] text-muted-foreground bg-muted/30 rounded-lg p-3 mb-3">
                       <FormattedText text={ticket.investigationNotes} />
                     </div>
-                    <div>
+                    {!infoOnly && <div>
                       <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-2 flex items-center gap-1.5">
                         <Zap className="w-3 h-3 text-amber-500" />
                         Recommended Resolution Steps
@@ -488,11 +485,11 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
                       <div className="text-[12px] text-foreground/90 bg-amber-500/5 border border-amber-500/20 rounded-lg p-3">
                         <FormattedText text={ticket.recommendedResolution} />
                       </div>
-                    </div>
+                    </div>}
                   </div>
 
                   {isAdmin && (
-                    <AdminTicketControls ticket={ticket} onStatus={setStatus} onDeleted={() => selectTicket(null)} />
+                    <AdminTicketControls ticket={ticket} infoOnly={infoOnly} onStatus={setStatus} onDeleted={() => selectTicket(null)} />
                   )}
 
                   {/* Mandatory close-out questions, answered here or in the Resolve dialog */}
@@ -572,7 +569,7 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
                         <FormattedText text={ticket.resolutionSummary} className="text-[12px] text-muted-foreground" />
                       )}
                     </div>
-                  ) : (
+                  ) : infoOnly || !canResolve ? null : (
                     <div className="iris-card p-4">
                       <div className="flex items-center gap-2 mb-2">
                         <FileText className="w-4 h-4 text-muted-foreground" />
@@ -1016,6 +1013,12 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Status & Assignment</div>
                 </div>
                 <div className="p-3 space-y-3">
+                  {infoOnly ? (
+                    <div>
+                      <div className="text-[10px] font-medium text-muted-foreground mb-1">Status</div>
+                      <div className="text-[11px] text-muted-foreground">For information only</div>
+                    </div>
+                  ) : (
                   <div>
                     <div className="text-[10px] font-medium text-muted-foreground mb-1">Status</div>
                     <Select
@@ -1023,7 +1026,8 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
                       disabled={readOnly || busy}
                       onValueChange={(v: TicketStatus) => {
                         if (v === status) return;
-                        if (v === "resolved") {
+                        if (v === "resolved" || v === "closed") {
+                          if (!canResolve) return;
                           setShowResolveDialog(true);
                           return;
                         }
@@ -1037,12 +1041,13 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
                         <SelectItem value="open">Open</SelectItem>
                         <SelectItem value="in_progress">In Progress</SelectItem>
                         <SelectItem value="awaiting_response">Awaiting Response</SelectItem>
-                        <SelectItem value="resolved">Resolved</SelectItem>
-                        <SelectItem value="closed">Closed</SelectItem>
+                        {(canResolve || status === "resolved") && <SelectItem value="resolved">Resolved</SelectItem>}
+                        {(canResolve || status === "closed") && <SelectItem value="closed">Closed</SelectItem>}
                         <SelectItem value="escalated">Escalated</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
+                  )}
                   <div>
                     <div className="text-[10px] font-medium text-muted-foreground mb-1">Owners{ownerIds.length > 1 && " (click a chip to make primary)"}</div>
                     <MultiSelect
@@ -1071,14 +1076,14 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
               />
 
               {/* Escalation ladder: chain, history, next auto-escalation countdown */}
-              <EscalationLadder
+              {!infoOnly && <EscalationLadder
                 ticketId={ticket.id}
                 level={ticket.escalationLevel}
                 refreshKey={`${ticket.status}|${ticket.assigneeId ?? ""}|${ticket.updatedAt ?? ""}`}
                 canManage={currentUser.tier === "admin" || currentUser.tier === "manager"}
                 readOnly={readOnly}
                 ticketClosed={status === "resolved" || status === "closed"}
-              />
+              />}
 
               {/* Routing */}
               <div className="iris-card">
@@ -1131,6 +1136,9 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
                     SLA Tracking
                   </div>
                 </div>
+                {infoOnly ? (
+                  <div className="p-3 text-[11px] text-muted-foreground">For information only. No SLA.</div>
+                ) : (
                 <div className="p-3 space-y-3">
                   <div>
                     <div className="flex items-center justify-between mb-1">
@@ -1172,6 +1180,7 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
                     />
                   </div>
                 </div>
+                )}
               </div>
 
               {/* Ticket facts */}

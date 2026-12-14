@@ -264,7 +264,8 @@ export async function hostedClassReport(c: PoolClient, days: number | null, rang
 // ── Trainer Feedback ────────────────────────────────────────────────────────
 
 export async function trainerFeedbackReport(c: PoolClient, days: number | null, range: string, userId: string | null): Promise<FeedbackReportOut> {
-  const where = `${range} and t.category = 'Trainer Feedback'`;
+  // Assessment tickets are filed under Trainer Feedback too but are not feedback.
+  const where = `${range} and t.category = 'Trainer Feedback' and not ('trainer-assessment' = any(coalesce(t.tags, '{}')))`;
   const NOSHOW = `(t.subcategory ilike '%no-show%' or t.title ~* 'no[ -]?show')`;
   const LATE = `(t.subcategory ~* 'late|punctual|reporting-time' or t.title ~* '\\mlate\\M')`;
   const CANCELLED = `(concat_ws(' ', t.title, t.description, t.collected_info::text) ~* 'class (was |got |had to be )?cancel')`;
