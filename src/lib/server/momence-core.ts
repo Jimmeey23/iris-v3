@@ -392,7 +392,7 @@ async function privateSessions(): Promise<SessionSummary[]> {
   const to = new Date(Date.now() + 30 * 86400_000);
   const results = await Promise.allSettled(
     configuredRegions().map(async (r) => {
-      const params = { pageSize: 100, startAfter: from.toISOString(), startBefore: to.toISOString(), sortBy: "startsAt", sortOrder: "DESC", "types[]": "private" };
+      const params = { pageSize: 100, startAfter: from.toISOString(), startBefore: to.toISOString(), sortBy: "startsAt", sortOrder: "DESC", "types[]": "private", types: "fitness" };
       return fetchAllSessionPages(r, params, 1000);
     }),
   );

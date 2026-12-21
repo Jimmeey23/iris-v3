@@ -408,7 +408,7 @@ export const MARKETING_TEMPLATES = defineTemplates("Marketing", [
       "Close once every follow-up is done and the conversions are recorded in Momence.",
     ],
     f: [
-      session("hostedClass", "Hosted class", true, ["private"], "Search Momence private / hosted classes"),
+      session("hostedClass", "Hosted class", true, ["private", "fitness"], "Search Momence private / hosted classes"),
       roster("guests", "Booked guests", "hostedClass", true, "Set status, interest and follow-ups for each guest"),
       text("hostName", "Host / organiser", true),
       pick("hostRating", "Host's overall rating", ["Excellent", "Good", "Average", "Poor"], true),
