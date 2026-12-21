@@ -17,6 +17,9 @@ import { fieldsFor, isSpecial, missingFields, progress, UNKNOWN, type SpecField 
 
 /** Which pickers and questions this report needs comes from the intake schema (one spec per subcategory). */
 type Need = "required" | "optional";
+/** Subcategories whose class picker searches Momence hosted / private sessions. */
+const HOSTED_SUBS = new Set(["Hosted Class Feedback"]);
+
 export const needsFor = (s: Pick<IntakeState, "category" | "subcategory" | "details" | "studioCode" | "when" | "aiFields">) => {
   const out: { member?: Need; session?: Need; trainer?: Need; studio?: Need; area?: Need; when?: Need } = {};
   for (const f of fieldsFor(s)) if (isSpecial(f.key)) out[f.key] = f.required ? "required" : "optional";
@@ -316,7 +319,8 @@ export function IntakeCard({
               <MomenceSearchField
                   compact
                 type="momence_session"
-                placeholder={state.classFormat ? `Search “${state.classFormat}” classes` : undefined}
+                sessionTypes={HOSTED_SUBS.has(state.subcategory ?? "") ? ["private", "fitness"] : undefined}
+                placeholder={HOSTED_SUBS.has(state.subcategory ?? "") ? "Search hosted / private classes…" : state.classFormat ? `Search “${state.classFormat}” classes` : undefined}
                 onSelect={(e) => e.id && set({ session: { id: e.id, name: e.name, subtitle: e.subtitle } })}
               />
             )}

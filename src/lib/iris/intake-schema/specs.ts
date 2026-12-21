@@ -300,7 +300,7 @@ export const SPECS: Record<string, string[]> = {
   "Lead Follow-up / Missing Contact Details": S(INTERNAL, "leadsCount", "staffInvolved"),
 
   // Brand Feedback
-  "Hosted Class Feedback": S(["studio", "when", "eventName", "partnerName", "headcount", "attendees", "verbatim", "sentiment", "issueDetail", "leadsCount"]),
+  "Hosted Class Feedback": S(["studio", "session", "when", "partnerName", "headcount", "attendees", "verbatim", "sentiment", "issueDetail", "leadsCount"]),
   "Brand Positioning": S(BRAND),
   "Brand Identity Consistency": S(BRAND),
   "Marketing Message Accuracy": S(BRAND, "whatWasCommunicated"),
