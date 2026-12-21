@@ -168,6 +168,8 @@ const LIST: FieldDef[] = [
   chips("noticeGiven", "Notice given to members", ["More than 24h", "12–24h", "Under 12h", "None"], { ask: "How much notice did members get?" }),
   f("eventName", "Event / workshop", "text", { ask: "Which event or workshop?" }),
   f("eventDate", "Event date", "date", { ask: "When is the event?" }),
+  f("eventTime", "Class time", "text", { ask: "What time was the class?" }),
+  f("classLocation", "Location", "text", { ask: "Where was the class held?" }),
   f("headcount", "Expected headcount", "number", { ask: "How many people are expected?" }),
 
   // ── Systems, booking & payments ──

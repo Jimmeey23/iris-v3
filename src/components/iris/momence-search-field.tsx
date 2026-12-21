@@ -14,6 +14,8 @@ export interface MomenceEntity {
   meta?: string;
   tags?: string[];
   avatarColor?: string;
+  /** Raw Momence session (momence_session only), for auto-filling forms. */
+  session?: { startsAt: string; durationMins: number | null; teacher: string | null; location: string | null; region: string; booked: number; capacity: number | null };
 }
 
 const REGION: Record<string, string> = { mum: "Mumbai", blr: "Bengaluru" };
@@ -45,6 +47,7 @@ async function searchMomence(type: "momence_member" | "momence_session" | "momen
       meta: `${x.location ?? REGION[x.region]} · ${x.booked}${x.capacity ? `/${x.capacity}` : ""} booked${x.cancelled ? " · cancelled" : ""}`,
       tags: x.cancelled ? ["Cancelled"] : x.capacity && x.booked >= x.capacity ? ["Full"] : [],
       avatarColor: x.cancelled ? "rose" : "emerald",
+      session: { startsAt: x.startsAt, durationMins: x.durationMins ?? null, teacher: x.teacher ?? null, location: x.location ?? null, region: x.region, booked: x.booked ?? 0, capacity: x.capacity ?? null },
     }));
   }
   return (j.trainers ?? []).map((t: any) => ({

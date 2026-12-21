@@ -207,7 +207,7 @@ export interface IntakeState {
   area?: string | null;
   title: string | null;
   member: { id: string; name: string } | null;
-  session: { id: string; name: string; subtitle?: string } | null;
+  session: { id: string; name: string; subtitle?: string; startsAt?: string; teacher?: string | null; location?: string | null } | null;
   trainer: { id: string; name: string } | null;
   clientNameHint: string | null;
   trainerNameHint: string | null;

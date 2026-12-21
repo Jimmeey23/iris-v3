@@ -8,7 +8,8 @@ import { MomenceSearchField } from "@/components/iris/momence-search-field";
 import { TrainerAvatar } from "@/components/iris/trainer-photo";
 import { useAppStore, type AgentTicketDraft, type IntakeState } from "@/lib/iris/store";
 import { STUDIOS, STUDIO_MAP, DEPT_MAP, DEPARTMENTS, EMPLOYEES, EMPLOYEE_MAP, PRIORITY_CONFIG } from "@/lib/iris/types";
-import { roomsFor } from "@/lib/iris/aliases";
+import { matchStudio, roomsFor } from "@/lib/iris/aliases";
+import type { MomenceEntity } from "@/components/iris/momence-search-field";
 import { api } from "@/lib/iris/live-data";
 import {
   buildRichDraft, memberLines, toMemberSnapshot, WHEN_CHIPS,
@@ -120,6 +121,32 @@ export function IntakeCard({
   // Always merge into the latest saved state, so async updates (member profile) don't clobber edits.
   const latest = () => useAppStore.getState().aiMessages.find((m) => m.id === messageId)?.intake ?? state;
   const set = (patch: Partial<IntakeState>) => update(messageId, { intake: { ...latest(), ...patch } });
+  /** Pick a class and fill what the session already knows: name, date, time, trainer, location, studio, headcount. */
+  const pickSession = (e: MomenceEntity) => {
+    const cur = latest();
+    const x = e.session;
+    const patch: Partial<IntakeState> = {
+      session: { id: e.id, name: e.name, subtitle: e.subtitle, startsAt: x?.startsAt, teacher: x?.teacher ?? null, location: x?.location ?? null },
+    };
+    if (x) {
+      const d = new Date(x.startsAt);
+      const ok = !isNaN(+d);
+      const ymd = ok ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` : "";
+      const time = ok ? d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" }) + (x.durationMins ? ` (${x.durationMins} min)` : "") : "";
+      if (ok) patch.when = d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+      if (x.teacher) patch.trainer = { id: x.teacher, name: x.teacher };
+      const studio = x.location ? matchStudio(x.location) : null;
+      if (studio) patch.studioCode = studio;
+      const filled: Record<string, string> = { eventName: e.name };
+      if (ymd) filled.eventDate = ymd;
+      if (time) filled.eventTime = time;
+      if (x.location) filled.classLocation = x.location;
+      if (x.booked) filled.headcount = String(x.booked);
+      // Session facts win over earlier guesses; typed answers to other fields are kept.
+      patch.details = { ...(cur.details ?? {}), ...filled };
+    }
+    set(patch);
+  };
   const setDetail = (key: string, value: string) => set({ details: { ...(latest().details ?? {}), [key]: value } });
   const [loadingMember, setLoadingMember] = React.useState(false);
   const pickMember = async (id: string, name: string) => {
@@ -321,7 +348,7 @@ export function IntakeCard({
                 type="momence_session"
                 sessionTypes={HOSTED_SUBS.has(state.subcategory ?? "") ? ["private", "fitness"] : undefined}
                 placeholder={HOSTED_SUBS.has(state.subcategory ?? "") ? "Search hosted / private classes…" : state.classFormat ? `Search “${state.classFormat}” classes` : undefined}
-                onSelect={(e) => e.id && set({ session: { id: e.id, name: e.name, subtitle: e.subtitle } })}
+                onSelect={(e) => e.id && pickSession(e)}
               />
             )}
           </Row>
