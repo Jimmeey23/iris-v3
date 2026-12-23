@@ -7,10 +7,21 @@
 -- 2. The seeded AI limit (50,000 tokens a day for the whole team) ran out after about seven
 --    reports. Raised only where it is still the untouched default.
 -- 3. Indexes for GET /api/tickets?since=, which open tabs call every minute.
+--
+-- Run this in the IRIS database on Neon (console.neon.tech, SQL Editor). It stops before
+-- changing anything if it is run somewhere else.
 -- ============================================================================
 
 begin;
-set local search_path = iris, public;
+
+do $$
+begin
+  if to_regclass('iris.tickets') is null or to_regclass('iris.app_settings') is null then
+    raise exception 'Wrong database: this one has no IRIS tables. Nothing was changed. Run this in the IRIS database on Neon.';
+  end if;
+end $$;
+
+set local search_path = iris;
 
 alter table tickets disable trigger user;
 
