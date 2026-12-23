@@ -1570,7 +1570,7 @@ function AgentDraftCard({ messageId, draft, created, discarded, superseded, inta
   const quick: Array<[string, string | undefined]> = [
     ["Client mood", d.sentiment],
     ["Client wants", d.clientAsk],
-    ["Impact", [d.impact, d.usable, d.injury].filter(Boolean).join(" · ") || undefined],
+    ["Impact", [d.impact, d.usable, d.injury].filter((v) => v && v !== "Don't know").join(" · ") || undefined],
     ["Done so far", d.actionsTaken],
   ];
   // Intake drafts show the structured parts as cards below; AI drafts keep their full text.

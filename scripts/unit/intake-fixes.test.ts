@@ -1,3 +1,4 @@
+import { kbFor } from "../../src/lib/iris/intake-details";
 import { describe, expect, it } from "bun:test";
 import { classify, extractFields } from "../../src/lib/server/intake";
 import { isInfoOnlySubcategory, isSafetyReport } from "../../src/lib/server/info-only";
@@ -108,5 +109,14 @@ describe("Dates, SLA and draft payload", () => {
     expect(draft.manualPriority).toBe(true);
     expect(draft.description).not.toContain("manual");
     expect(draft.description).toMatch(/When: Today \(\d/);
+  });
+});
+
+describe("Suggested guides", () => {
+  it("never offers a guide just because the category matches", () => {
+    expect(kbFor("Repair and Maintenance", "AC & Ventilation Repairs")?.subcategory).toBe("AC & Ventilation");
+    expect(kbFor("Repair and Maintenance", "PowerCycle Bike Malfunction & Repairs")?.id).toBe("KB-010");
+    expect(kbFor("Safety and Security", "Security Guard Issues")).toBeUndefined();
+    expect(kbFor("Repair and Maintenance", null)).toBeUndefined();
   });
 });

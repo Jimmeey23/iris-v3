@@ -128,20 +128,27 @@ export type DraftExtras = {
 
 
 /** Best Knowledge Base guide for this sub-category (via its linked ticket forms, then by name). */
-function kbFor(category: string | null, subcategory: string | null) {
-  if (!subcategory && !category) return undefined;
+const GENERIC_WORDS = new Set(["and", "the", "for", "issue", "issues", "problem", "problems", "repair", "repairs", "malfunction", "studio", "general", "maintenance", "equipment", "class", "client", "feedback", "request", "not", "other", "too"]);
+const subjectWords = (x: string | null | undefined) => new Set((x ?? "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1 && !GENERIC_WORDS.has(w)));
+
+/** The guide for this exact issue, or none: sharing only a category gave AC tickets bike-repair steps. */
+export function kbFor(category: string | null, subcategory: string | null) {
+  if (!subcategory) return undefined;
   const sub = (subcategory ?? "").toLowerCase();
   const scored = KNOWLEDGE_ARTICLES.map((a) => {
     let score = 0;
+    const topic = subjectWords(a.subcategory), heading = subjectWords(a.title);
+    const subject = [...subjectWords(subcategory)];
+    const shared = subject.filter((w) => topic.has(w) || heading.has(w)).length;
+    if (subject.length && shared / subject.length >= 0.6) score += shared * (a.category === category ? 2 : 1);
     for (const code of a.relatedTemplates ?? []) {
       const t = TEMPLATE_MAP[code];
       if (t?.subcategory && t.subcategory.toLowerCase() === sub) score += 5;
-      else if (t?.category && t.category === category) score += 1;
     }
     if (sub && a.title.toLowerCase().includes(sub)) score += 4;
     if (sub && (a.subcategory ?? "").toLowerCase() === sub) score += 3;
     return { a, score };
-  }).filter((x) => x.score > 0 && x.a.steps?.length);
+  }).filter((x) => x.score >= 2 && x.a.steps?.length);
   return scored.sort((x, y) => y.score - x.score)[0]?.a;
 }
 
@@ -223,7 +230,7 @@ export function buildRichDraft(s: IntakeState, user: CurrentUser): { draft: Agen
 
   const snap = s.memberSnapshot;
   const tags = new Set<string>(
-    [s.category, s.subcategory, studio?.name.split(",")[0], s.area, s.classFormat, d.sentiment, d.impact, d.usable, d.injury].filter(Boolean) as string[],
+    [s.category, s.subcategory, studio?.name.split(",")[0], s.area, s.classFormat, d.sentiment, d.impact, d.usable, d.injury].filter((x) => x && x !== "Don't know") as string[],
   );
   if (s.trainer) tags.add(`trainer:${s.trainer.name}`);
   if (s.member) tags.add("member");
@@ -297,7 +304,7 @@ export function buildRichDraft(s: IntakeState, user: CurrentUser): { draft: Agen
     clientMomenceId: memberId,
     bookingId: sessionId,
     severity: d.injury === "Needs medical attention" || d.usable === "Safety risk" ? "sev-1" : undefined,
-    businessImpact: [d.impact, d.sentiment && `Client mood: ${d.sentiment}`].filter(Boolean).join(" · ") || undefined,
+    businessImpact: [d.impact !== "Don't know" && d.impact, d.sentiment && d.sentiment !== "Don't know" && `Client mood: ${d.sentiment}`].filter(Boolean).join(" · ") || undefined,
     recommendedResolution: actionSteps.map((x, i) => `${i + 1}. ${x}`).join("\n"),
     tags: [...tags].slice(0, 20),
     // Set once the reporter taps a priority (or the report itself is urgent): routing rules keep it.
