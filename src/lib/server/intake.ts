@@ -35,26 +35,26 @@ export type Extracted = {
 
 // ── Keyword rules (checked in order; first matches win) ───────────────────────
 const RULES: Array<{ re: RegExp; category: string; subcategory: string; weight?: number }> = [
-  { re: /\b(a\/?c|air ?con|aircon|hvac|cooling|too (hot|warm)|warm air|not cool)/i, category: "Repair and Maintenance", subcategory: "AC & Ventilation Repairs" },
+  { re: /\b(a\/?cs?|air ?con(dition(er|ers|ing))?|aircon|hvac|not cool(ing)?|cooling|too (hot|warm)|warm air)\b/i, category: "Repair and Maintenance", subcategory: "AC & Ventilation Repairs" },
   // "PowerCycle" is also a class format ("can't book into PowerCycle"), so the bare word is not
   // enough: need a bike part, or the bike named alongside a fault.
   { re: /\b(pedal|saddle|cleat|sc3|handlebar|flywheel|resistance knob|bike console)|\b(power ?cycle|bikes?|stages)\b.{0,40}\b(broken|break|damaged|not working|isn'?t working|stopped|stuck|loose|wobbl|squeak|nois|creak|jam|repair|fault|malfunction|faulty|dead|no power|won'?t (turn|start|move|work))|\b(broken|damaged|faulty|squeaky|loose|wobbly|jammed)\b.{0,20}\b(power ?cycle|bikes?)\b/i, category: "Repair and Maintenance", subcategory: "PowerCycle Bike Malfunction & Repairs" },
-  { re: /\b(leak|plumb|flush|tap|drain|washroom|toilet|shower)\b/i, category: "Repair and Maintenance", subcategory: "Washroom & Plumbing Repairs" },
-  { re: /\b(light|bulb|lamp|dim|flicker)/i, category: "Repair and Maintenance", subcategory: "Studio Lighting Malfunction & Repairs" },
-  { re: /\b(mic|microphone|speaker|sound system|headphone|audio|music)\b/i, category: "Class Experience", subcategory: "Audio Issues" },
-  { re: /\b(power cut|power outage|electric|socket|wiring|mcb|ups)\b/i, category: "Repair and Maintenance", subcategory: "Electrical & Power Issues" },
-  { re: /\b(door|lock|handle|hinge|key)\b/i, category: "Repair and Maintenance", subcategory: "Doors, Locks & Fixture Repairs" },
-  { re: /\b(towel)/i, category: "Repair and Maintenance", subcategory: "Towel Availability Issues" },
-  { re: /\b(dirty|clean(ing|liness)?|housekeep|dust|stain)/i, category: "Repair and Maintenance", subcategory: "Housekeeping & Cleaning Issues" },
-  { re: /\b(pest|cockroach|rat|mice|insect|ants)\b/i, category: "Repair and Maintenance", subcategory: "Pest Control Needed" },
-  { re: /\b(smell|odou?r|stink)/i, category: "Studio Amenities and Facilities", subcategory: "Studio Odour and Aroma" },
+  { re: /\b(leak(s|ing|age|ed)?|plumb(er|ing)|flush(ing)?|taps?|drain(s|age)?|toilets?|showers?|washrooms? (is |are )?(blocked|broken|flooded|not working))\b/i, category: "Repair and Maintenance", subcategory: "Washroom & Plumbing Repairs" },
+  { re: /\b(lights?|lighting|bulbs?|lamps?|dimmers?|too dim|flicker(s|ing|ed)?)\b/i, category: "Repair and Maintenance", subcategory: "Studio Lighting Malfunction & Repairs" },
+  { re: /\b(mics?|microphones?|headsets?|speakers?|sound system|headphones?|audio|music)\b/i, category: "Class Experience", subcategory: "Audio Issues" },
+  { re: /\b(power cut|power outage|no power|electric(al|ity)?|sockets?|wiring|mcb|ups (battery|unit|is|not|failed|beeping)|inverter)\b/i, category: "Repair and Maintenance", subcategory: "Electrical & Power Issues" },
+  { re: /\b(doors?|door ?locks?|locks? (is |are )?(jammed|broken|stuck)|door ?handles?|handle (is |has )?(broken|loose|come off)|hinges?|keys? (is |are )?(lost|missing|stuck|broken))\b/i, category: "Repair and Maintenance", subcategory: "Doors, Locks & Fixture Repairs" },
+  { re: /\btowels?\b/i, category: "Repair and Maintenance", subcategory: "Towel Availability Issues" },
+  { re: /\b(dirty|unclean|not clean(ed)?|clean(ing|liness)?|housekeep(ing|er|ers)?|dust(y)?|stain(s|ed)?)\b/i, category: "Repair and Maintenance", subcategory: "Housekeeping & Cleaning Issues" },
+  { re: /\b(pests?|cockroach(es)?|rats?|mice|mouse|insects?|ants|termites?|lizards?)\b/i, category: "Repair and Maintenance", subcategory: "Pest Control Needed" },
+  { re: /\b(smell(s|y|ing)?|odou?rs?|stink(s|ing|y)?)\b/i, category: "Studio Amenities and Facilities", subcategory: "Studio Odour and Aroma" },
   { re: /\b(wi-?fi|internet|router|network)\b/i, category: "Operating Systems", subcategory: "Router Connectivity" },
-  { re: /\b(locker)/i, category: "Studio Amenities and Facilities", subcategory: "Locker Availability" },
+  { re: /\blockers?\b/i, category: "Studio Amenities and Facilities", subcategory: "Locker Availability" },
   { re: /\b(valet|parking)\b/i, category: "Studio Amenities and Facilities", subcategory: "Valet Issues" },
   { re: /\b(stolen|theft|stole|missing (phone|wallet|bag|watch|earphone|airpod))/i, category: "Theft and Lost Items", subcategory: "Stolen Personal Items" },
   { re: /\b(lost (and|&) found|left (behind|her|his)|forgot (her|his|their))/i, category: "Theft and Lost Items", subcategory: "Reporting Stolen Items" },
-  { re: /\b(injur|hurt|sprain|fainted|faint|dizzy|bleed|ambulance|medical|unconscious)/i, category: "Safety and Security", subcategory: "Handling of Medical Emergencies" },
-  { re: /\b(unsafe|harass|threat|stalk|security guard)/i, category: "Safety and Security", subcategory: "Personal Safety Concerns" },
+  { re: /\b(injur(y|ed|ies|ing)|(got|was|is|were|been|be) hurt|hurt (her|his|their|my) (back|knee|ankle|wrist|neck|shoulder|foot|leg|arm|head|hip)|sprain(ed)?|faint(ed|ing)?|dizz(y|iness)|bleed(ing)?|ambulance|medical emergency|unconscious|collapsed)\b/i, category: "Safety and Security", subcategory: "Handling of Medical Emergencies" },
+  { re: /\b(unsafe|harass(ed|ing|ment)?|threat(s|en|ened|ening)?|stalk(ed|er|ing)?|security guards?)\b/i, category: "Safety and Security", subcategory: "Personal Safety Concerns" },
   { re: /\b(freeze|pause|frozen|unfreeze)\b.*\b(membership|pack|plan)|\b(membership|pack)\b.*\b(freeze|pause)/i, category: "Pricing and Memberships", subcategory: "Membership Pause and Freeze Policy" },
   { re: /\b(expir(y|ed|es)|validity)\b/i, category: "Pricing and Memberships", subcategory: "Class Pack Expiry Confusion" },
   { re: /\b(auto-?renew)/i, category: "Pricing and Memberships", subcategory: "Auto-Renewal Concerns" },
@@ -63,7 +63,7 @@ const RULES: Array<{ re: RegExp; category: string; subcategory: string; weight?:
   { re: /\b(check-?in|attendance|marked absent|no-?show fee|late cancel(lation)? fee)\b/i, category: "Operating Systems", subcategory: "Attendance Record Discrepancies" },
   // Booking intent outranks equipment words: "unable to book into PowerCycle" is a booking problem.
   { re: /\b(unable to|not able to|can'?t|cannot|can ?not|couldn'?t|could not|won'?t let (me|her|him|them)|not letting (me|her|him|them)|isn'?t letting (me|her|him|them))\s+(book|reserve|sign ?up|register)|\bbook(ing)?s?\b.{0,30}\b(fail|error|not (going through|working|allowed|possible|showing)|issue|problem|blocked|greyed|disabled)|\b(able to|can) book\b.{0,60}\bbut (not|unable|can'?t|cannot)/i, category: "Tech Issues", subcategory: "Booking System Errors", weight: 5 },
-  { re: /\b(momence|app (crash|not working|glitch)|website|booking (failed|error)|couldn'?t book|can'?t book)\b/i, category: "Operating Systems", subcategory: "Error in Class Listings" },
+  { re: /\b(app (is |was |keeps? )?(crash(es|ed|ing)?|not working|glitch(es|ing|y)?)|momence (is |was )?(down|crash|not|error|glitch|issue|problem)|website (is |was )?(down|not|error|broken|glitch|crash|issue|problem)|booking (failed|error)|couldn'?t book|can'?t book)\b/i, category: "Operating Systems", subcategory: "Error in Class Listings" },
   { re: /\b(notification|reminder|sms|email) (not|never|didn'?t)\b|\bno (notification|reminder)\b/i, category: "Operating Systems", subcategory: "Delayed Notifications" },
   { re: /\b(waitlist|wait-list)\b/i, category: "Scheduling", subcategory: "Waitlist Concerns" },
   { re: /\b(substitut|sub(bed)? (trainer|instructor)|replacement trainer)/i, category: "Scheduling", subcategory: "Class Substitutions" },
@@ -73,13 +73,18 @@ const RULES: Array<{ re: RegExp; category: string; subcategory: string; weight?:
   { re: /\b(trainer|instructor|coach)\b.*\b(rude|shout|yell|attitude|behaviou?r|unprofessional)/i, category: "Trainer Feedback", subcategory: "Trainer Behaviour" },
   { re: /\b(hands-?on adjust|adjusted (me|her|him)|touch(ed)? (me|her|him)|physical adjust)/i, category: "Trainer Feedback", subcategory: "Hands-on Adjustments" },
   { re: /\b(too (fast|slow|intense|easy|hard)|intensity|pace|pacing)\b/i, category: "Class Experience", subcategory: "Class Flow and Pacing" },
-  { re: /\b(modifications?|modify|injury-?friendly|pregnan|prenatal|knee|back pain)/i, category: "Class Experience", subcategory: "Modifications in Routine" },
+  { re: /\b(modifications?|modify|injury-?friendly|pregnan(t|cy)|prenatal|bad knee|knee (pain|issue|problem|injury)|back pain)\b/i, category: "Class Experience", subcategory: "Modifications in Routine" },
   { re: /\b(overcrowd|too many people|packed|crowded)\b/i, category: "Class Experience", subcategory: "Overcrowding in Class" },
   { re: /\b(front desk|receptionist|staff was rude|attitude at (the )?desk)\b/i, category: "Customer Service and Communication", subcategory: "Front Desk Attitude" },
   { re: /\b(no (one )?(called|replied|responded)|no response|didn'?t (hear back|get a reply)|follow-?up)\b/i, category: "Customer Service and Communication", subcategory: "Follow-up Post Inquiry" },
   { re: /\b(complain(t|ed)?|unhappy|upset|angry)\b/i, category: "Customer Service and Communication", subcategory: "Handling of Complaints" },
-  { re: /\b(instagram|social media|ad|campaign|poster|brochure|website (copy|content))\b/i, category: "Brand Feedback", subcategory: "Marketing Message Accuracy" },
+  { re: /\b(instagram|social media|(the|our|an|this|that|facebook|google|meta) ads?|campaigns?|posters?|brochures?|website (copy|content))\b/i, category: "Brand Feedback", subcategory: "Marketing Message Accuracy" },
 ];
+
+/** Words that make a report P0. Whole words only: "fired" is not a fire, "account" is not an AC. */
+const URGENT_P0 =
+  /\b(injur(y|ed|ies)|bleeding|faint(ed|ing)|unconscious|collapsed|ambulance|(a|the|on|caught|small|electrical|kitchen) fire|fire (broke|started|in|alarm|at)|smoke (in|from|coming|filling)|electric shock|unsafe|harass(ed|ing|ment)|assault(ed)?|molest(ed|ation)?|stolen|theft|stole)\b/i;
+const NOT_HURT = /\b(no(body| ?one| one)?|not|never|wasn'?t|without|isn'?t)( (was|is|been|any))? (injur\w*|hurt)\b|\binjury[ -]?(friendly|prevention)\b/gi;
 
 const STOP_NAMES = new Set(["says", "said", "was", "is", "has", "had", "at", "in", "from", "who", "complained", "wants"]);
 
@@ -98,7 +103,7 @@ export function extractFields(raw: string, trainerNames: string[]): Extracted {
   const trainer = matchTrainer(raw, trainerNames);
   if (trainer) out.trainerName = trainer;
 
-  if (/\b(injur|bleed|faint|unconscious|ambulance|fire|smoke|electric shock|unsafe|harass|stolen|theft)/i.test(text)) out.urgent = "P0";
+  if (URGENT_P0.test(text.replace(NOT_HURT, " "))) out.urgent = "P0";
   else if (/\b(class (cancelled|couldn'?t|could not) (run|start)|whole class|all (the )?(bikes|clients|members)|studio (closed|shut)|no power|power cut|flood)/i.test(text)) out.urgent = "P1";
 
   const name = text.match(/\b(?:client|member|customer|lady|guy|mrs?\.?|ms\.?)\s+(?:named\s+|called\s+)?([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/);

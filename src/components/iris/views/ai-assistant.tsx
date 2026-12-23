@@ -4,14 +4,7 @@ import * as React from "react";
 import { TrainerAvatar } from "@/components/iris/trainer-photo";
 import { useVisibleInterval } from "@/lib/iris/use-visible-interval";
 import { useAppStore, AIMessage } from "@/lib/iris/store";
-import {
-  processUserInput,
-  buildInvestigationResult,
-  createInitialState,
-  ConversationState,
-} from "@/lib/iris/conversation-engine";
-import { buildTicketDetail, TicketDetailData } from "@/lib/iris/ticket-detail-builder";
-import { TicketPreviewModal } from "@/components/iris/ticket-preview-modal";
+import { createInitialState, type ConversationState } from "@/lib/iris/conversation-engine";
 import { MomenceSearchField, MomenceEntity } from "@/components/iris/momence-search-field";
 import { DynamicFormIntake } from "@/components/iris/dynamic-form-intake";
 import { IrisLoader } from "@/components/iris/iris-loader";
@@ -68,11 +61,16 @@ import {
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { IrisAvatar } from "@/components/iris/iris-avatar";
 import { Button } from "@/components/ui/button";
-import { createTicketFromDetail, api, ticketsApi } from "@/lib/iris/live-data";
+import { api, ticketsApi } from "@/lib/iris/live-data";
+import { ALL_TICKETS } from "@/lib/iris/sample-tickets";
 import type { AgentTicketDraft } from "@/lib/iris/store";
 import { routeDeterministic } from "@/lib/iris/intent-router";
 import type { IntakeState, IntakeTaxonomy } from "@/lib/iris/store";
 import { IntakeCard, missingRequired } from "@/components/iris/intake-card";
+import { slaPreview } from "@/lib/iris/sla-display";
+import { uploadAttachments } from "@/lib/iris/attachments";
+import { FileChips, useFilePicker } from "@/components/iris/attachment-picker";
+import { restoreSavedChat, saveChat } from "@/lib/iris/chat-persist";
 
 type ClassifyResponse = {
   candidates: Array<{ category: string; subcategory: string | null; department: string | null; priority: "P0" | "P1" | "P2" | "P3" }>;
@@ -82,7 +80,15 @@ type ClassifyResponse = {
   question?: string | null;
   routing?: import("@/lib/iris/store").IntakeRouting | null;
   source: "rules" | "ai";
+  /** Set when a new report was sorted by keywords because AI was unavailable. */
+  aiNotice?: string;
 };
+
+/** Reads like a change to what's already there ("make it P0", "actually it was Bandra"). */
+const CORRECTION = /\b(change|make (it|this)|set (it|the)|should be|should say|actually|correct(ion)?|wrong|instead|update|edit|not (at|in|on)|rather than|priority)\b/i;
+const PRIORITY_WORDS: Array<[RegExp, "P0" | "P1" | "P2" | "P3"]> = [
+  [/\bp0\b|\bcritical\b/i, "P0"], [/\bp1\b|\bhigh\b|\burgent\b/i, "P1"], [/\bp2\b|\bmedium\b/i, "P2"], [/\bp3\b|\blow\b/i, "P3"],
+];
 
 /** Questions and investigation requests go to the full agent; reports go to the intake form. */
 /** Records which path answered a turn (for the "answered without AI" figure). Never blocks the chat. */
@@ -119,24 +125,6 @@ import {
   ExportMeta,
 } from "@/lib/iris/chat-export";
 
-const SUGGESTED_ISSUES = [
-  { label: "AC is not working in Studio 2 at Kwality House", icon: "🔧" },
-  { label: "A client's class credits are not reflecting correctly", icon: "💳" },
-  { label: "Sound system has stopped working", icon: "🔊" },
-  { label: "Payment deducted but not showing in system", icon: "💸" },
-  { label: "Recurring booking is not getting cancelled", icon: "📅" },
-  { label: "A client wants to change her membership", icon: "👤" },
-];
-
-const AGENTS = [
-  { name: "Conversational Agent", icon: MessageSquare, color: "text-violet-500", desc: "GPT-4o · Primary" },
-  { name: "Classification Agent", icon: Cpu, color: "text-sky-500", desc: "GPT-4o-mini" },
-  { name: "Investigation Agent", icon: Search, color: "text-amber-500", desc: "Claude Sonnet" },
-  { name: "Routing Agent", icon: Zap, color: "text-emerald-500", desc: "Rule-based" },
-  { name: "SLA Agent", icon: ShieldCheck, color: "text-rose-500", desc: "Deterministic" },
-  { name: "Quality Agent", icon: CheckCircle2, color: "text-indigo-500", desc: "GPT-4o-mini" },
-];
-
 export function AIAssistantView() {
   const {
     aiMessages,
@@ -162,6 +150,10 @@ export function AIAssistantView() {
   // Using a ref guard + empty dep array ensures it never duplicates
   React.useEffect(() => {
     // Only add welcome if truly empty (fresh mount or after clear)
+    if (restoreSavedChat()) {
+      setHasInitialized(true);
+      return;
+    }
     if (aiMessages.length === 0 && !hasInitialized) {
       const welcome = buildWelcome(currentUser);
       addAIMessage({
@@ -175,6 +167,16 @@ export function AIAssistantView() {
       setHasInitialized(true);
     }
   }, []); // Empty deps = run ONCE on mount
+
+  // Keep an unfinished report or draft across a refresh.
+  React.useEffect(() => {
+    const t = window.setTimeout(saveChat, 400);
+    return () => window.clearTimeout(t);
+  }, [aiMessages]);
+
+  const pendingFiles = useAppStore((s) => s.pendingFiles);
+  const setPendingFiles = useAppStore((s) => s.setPendingFiles);
+  const picker = useFilePicker(pendingFiles, setPendingFiles);
 
   // Scroll only when a message is added or processing starts - not when an existing
   // message (e.g. the intake form) is edited, or every chip click jumps to the bottom.
@@ -273,8 +275,18 @@ export function AIAssistantView() {
 
     try {
       // A form is open and the user typed more details → fold them in (no AI).
-      const openIntake = [...useAppStore.getState().aiMessages].reverse().find((m) => m.intake && !m.intake.done);
-      if (openIntake?.intake && !looksLikeQuestion(trimmed) && (await addDetailsToIntake(openIntake.id, openIntake.intake, trimmed))) {
+      const msgs = useAppStore.getState().aiMessages;
+      const openIntake = [...msgs].reverse().find((m) => m.intake && !m.intake.done);
+      // A draft is waiting and nothing newer is open: what they type is about that draft.
+      const draftIsLatest = pendingDraft && (!openIntake || msgs.indexOf(pendingDraft) > msgs.indexOf(openIntake));
+      const draftIntake = draftIsLatest ? msgs.find((m) => m.id === pendingDraft.intakeMessageId)?.intake : undefined;
+      if (draftIsLatest && draftIntake && !looksLikeQuestion(trimmed) && (await addDetailsToIntake(pendingDraft.intakeMessageId!, { ...draftIntake, done: false }, trimmed, "reopen"))) {
+        useAppStore.getState().updateAIMessage(pendingDraft.id, { discarded: true, superseded: true });
+      } else if (draftIsLatest && !draftIntake && CORRECTION.test(trimmed) && !looksLikeQuestion(trimmed)) {
+        // Drafted by the AI agent: it still has the conversation, so it redrafts.
+        await runAgent(trimmed);
+        logTurn("ai", null);
+      } else if (openIntake?.intake && !looksLikeQuestion(trimmed) && (await addDetailsToIntake(openIntake.id, openIntake.intake, trimmed))) {
         // folded into the open form
       } else if (await answerFromData(trimmed)) {
         // Answered from IRIS data (equipment, counts, history, trainers, knowledge) - no AI.
@@ -400,10 +412,11 @@ export function AIAssistantView() {
       : r.question
         ? r.question
         : "I couldn't tell what kind of issue this is. Pick the closest category below, or add a bit more detail.";
+    if (r.aiNotice) toast.warning(r.aiNotice, { duration: 8000 });
     addAIMessage({
       id: generateId("msg"),
       role: "assistant",
-      content: lead,
+      content: r.aiNotice ? `${lead}\n\n**Note:** ${r.aiNotice}` : lead,
       timestamp: new Date().toISOString(),
       variant: "intake",
       intake,
@@ -413,38 +426,51 @@ export function AIAssistantView() {
   };
 
   /** Extra details typed while a form is open: fill empty fields (no AI). */
-  const addDetailsToIntake = async (messageId: string, state: IntakeState, text: string) => {
+  const addDetailsToIntake = async (messageId: string, state: IntakeState, text: string, mode: "open" | "reopen" = "open") => {
+    const correcting = CORRECTION.test(text);
     // A clearly different issue starts a new report instead of being merged.
     const alone = await api<ClassifyResponse>("/api/intake/classify", { method: "POST", json: { text, allowAi: false } });
     const own = alone.confident ? alone.candidates[0] : undefined;
-    if (own && state.category && own.category !== state.category && text.split(/\s+/).length >= 5) return false;
-    const r = await api<ClassifyResponse>("/api/intake/classify", { method: "POST", json: { text: `${state.text}\n${text}`, allowAi: false } });
+    if (!correcting && own && state.category && own.category !== state.category && text.split(/\s+/).length >= 5) return false;
+    // Only re-read the whole report when it still has no category; otherwise the new text is enough.
+    const r = state.category
+      ? alone
+      : await api<ClassifyResponse>("/api/intake/classify", { method: "POST", json: { text: `${state.text}\n${text}`, allowAi: false } });
     const f = r.fields ?? {};
     const top = r.confident ? r.candidates[0] : undefined;
+    // A correction replaces what's there; plain extra detail only fills gaps.
+    const pick = <T,>(cur: T | null | undefined, found: T | undefined): T | null => (correcting ? found ?? cur : cur ?? found) ?? null;
+    const said = correcting || /\bp[0-3]\b/i.test(text) ? PRIORITY_WORDS.find(([re]) => re.test(text))?.[1] : undefined;
+    const typed = detailsFromText(text);
+    const kept = Object.fromEntries(Object.entries(state.details ?? {}).filter(([, v]) => v));
     const next: IntakeState = {
       ...state,
+      done: false,
       text: `${state.text}\n${text}`,
-      details: { ...detailsFromText(text), ...Object.fromEntries(Object.entries(state.details ?? {}).filter(([, v]) => v)) },
-      studioCode: state.studioCode ?? f.studioCode ?? null,
-      area: state.area ?? f.area ?? null,
-      when: state.when ?? f.when ?? null,
+      details: correcting ? { ...kept, ...typed } : { ...typed, ...kept },
+      studioCode: pick(state.studioCode, f.studioCode),
+      area: correcting && f.studioCode && f.studioCode !== state.studioCode ? f.area ?? null : pick(state.area, f.area),
+      when: pick(state.when, f.when),
       classFormat: state.classFormat ?? f.classFormat ?? null,
       trainerNameHint: state.trainerNameHint ?? f.trainerName ?? null,
-      priority: f.urgent && state.prioritySuggested ? f.urgent : state.priority,
+      priority: said ?? (f.urgent && state.prioritySuggested ? f.urgent : state.priority),
+      prioritySuggested: said ? false : state.prioritySuggested,
       ...(state.category || !top ? {} : { category: top.category, subcategory: top.subcategory, department: top.department, routing: r.routing ?? null }),
       suggestions: state.category ? state.suggestions : r.candidates.map((c) => ({ category: c.category, subcategory: c.subcategory })),
     };
     useAppStore.getState().updateAIMessage(messageId, { intake: next });
     const changed = [
       !state.category && next.category && `category → ${next.subcategory ?? next.category}`,
-      !state.studioCode && next.studioCode && `studio → ${STUDIO_MAP[next.studioCode]?.name ?? next.studioCode}`,
-      !state.when && next.when && `when → ${next.when}`,
+      next.studioCode && next.studioCode !== state.studioCode && `studio → ${STUDIO_MAP[next.studioCode]?.name ?? next.studioCode}`,
+      next.when && next.when !== state.when && `when → ${next.when}`,
       next.priority !== state.priority && `priority → ${next.priority}`,
     ].filter(Boolean);
     addAIMessage({
       id: generateId("msg"),
       role: "assistant",
-      content: changed.length ? `Added to the report: ${changed.join(", ")}.` : "Added that to the description.",
+      content:
+        (changed.length ? `Updated the report: ${changed.join(", ")}.` : "Added that to the description.") +
+        (mode === "reopen" ? " I've reopened the form above - check it, then review the ticket again." : ""),
       timestamp: new Date().toISOString(),
       variant: "default",
       source: "rules",
@@ -454,8 +480,8 @@ export function AIAssistantView() {
   };
 
   /** Form submitted → show the draft for confirmation (no AI). */
-  const submitIntake = (draft: AgentTicketDraft) => {
-    addAIMessage({ id: generateId("msg"), role: "assistant", content: "", timestamp: new Date().toISOString(), variant: "draft", ticketDraft: draft, source: "rules", rule: "Built from the form" });
+  const submitIntake = (draft: AgentTicketDraft, intakeMessageId: string) => {
+    addAIMessage({ intakeMessageId, id: generateId("msg"), role: "assistant", content: "", timestamp: new Date().toISOString(), variant: "draft", ticketDraft: draft, source: "rules", rule: "Built from the form" });
   };
 
   /** User chose AI investigation for this report. */
@@ -690,8 +716,15 @@ export function AIAssistantView() {
               );
             })()}
             <ContextBar state={conversationState} draft={input} intake={[...aiMessages].reverse().find((m) => m.intake && !m.intake.done)?.intake} />
+            {pendingFiles.length > 0 && (
+              <div className="mb-2 flex items-center gap-2 flex-wrap">
+                <FileChips files={pendingFiles} onRemove={(i) => setPendingFiles(pendingFiles.filter((_, x) => x !== i))} />
+                <span className="text-[10px] text-muted-foreground">Will be attached when the ticket is created</span>
+              </div>
+            )}
             <div data-tour="ai-input" className="flex items-end gap-1.5 p-1.5 bg-card border border-border rounded-xl focus-within:border-primary/40 transition-colors">
-              <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0 rounded-lg">
+              {picker.input}
+              <Button variant="ghost" size="icon" type="button" className="h-8 w-8 shrink-0 rounded-lg" aria-label="Attach a photo, PDF or video" title="Attach a photo, PDF or video" onClick={picker.open}>
                 <Paperclip className="w-3.5 h-3.5" />
               </Button>
               <textarea
@@ -930,39 +963,6 @@ function ConversationIntelligencePanel({ onSend }: { state?: ConversationState; 
   );
 }
 
-function formatFieldName(key: string): string {
-  const map: Record<string, string> = {
-    issue: "Issue Description",
-    category: "Category",
-    subcategory: "Subcategory",
-    studio: "Studio",
-    studioCity: "City",
-    severity: "Severity",
-    impact: "Impact",
-    affectedClient: "Affected Client",
-    clientIdentifier: "Client Contact",
-    membershipType: "Membership Type",
-    momenceId: "Momence ID",
-    paymentAmount: "Payment Amount",
-    paymentMethod: "Payment Method",
-    paymentReference: "Payment Reference",
-    timeOfIssue: "Time of Issue",
-    duration: "Duration",
-    affectedCount: "Affected Count",
-    attemptedResolution: "Attempted Resolution",
-    preferredContact: "Preferred Contact",
-    urgency: "Urgency",
-    equipment: "Equipment",
-    location: "Location",
-    instructor: "Instructor",
-    sessionTime: "Session Time",
-    additionalContext: "Additional Context",
-    hasAttachments: "Has Attachments",
-    businessImpact: "Business Impact",
-  };
-  return map[key] || key.replace(/([A-Z])/g, " $1").replace(/^./, (s) => s.toUpperCase());
-}
-
 function MessageBubble({
   message,
   onButtonClick,
@@ -979,7 +979,7 @@ function MessageBubble({
     setState: (s: "idle" | "ok" | "err") => void,
   ) => void;
   isLast: boolean;
-  onIntakeSubmit?: (draft: AgentTicketDraft) => void;
+  onIntakeSubmit?: (draft: AgentTicketDraft, intakeMessageId: string) => void;
   onIntakeAskAi?: (state: IntakeState) => void;
 }) {
   const isUser = message.role === "user";
@@ -998,7 +998,7 @@ function MessageBubble({
   }
 
   return (
-    <div className={cn("group flex gap-2.5 iris-fade-in-up", isUser && "flex-row-reverse")}>
+    <div id={`msg-${message.id}`} className={cn("group flex gap-2.5 iris-fade-in-up", isUser && "flex-row-reverse")}>
       {isUser ? (
         <Avatar className="w-7 h-7 shrink-0 mt-0.5">
           <AvatarFallback className="bg-muted text-muted-foreground text-[10px] font-semibold">
@@ -1103,9 +1103,7 @@ function MessageBubble({
               <IntakeCard messageId={message.id} state={message.intake} onSubmit={onIntakeSubmit!} onAskAi={onIntakeAskAi!} />
             </div>
           ) : variant === "draft" && message.ticketDraft ? (
-            <AgentDraftCard messageId={message.id} draft={message.ticketDraft} created={message.createdTicket} discarded={message.discarded} />
-          ) : variant === "ticket" && message.ticketPreview ? (
-            <TicketPreviewCard ticket={message.ticketPreview} metadata={message.metadata} />
+            <AgentDraftCard messageId={message.id} draft={message.ticketDraft} created={message.createdTicket} discarded={message.discarded} superseded={message.superseded} intakeMessageId={message.intakeMessageId} />
           ) : (
             <div className="text-[13px] leading-relaxed whitespace-pre-line">
               {renderRichContent(message.content)}
@@ -1314,163 +1312,6 @@ function renderRichContent(content: string) {
   });
 }
 
-function TicketPreviewCard({ ticket, metadata }: { ticket: NonNullable<AIMessage["ticketPreview"]>; metadata?: AIMessage["metadata"] }) {
-  const { setCurrentView, conversationState } = useAppStore();
-  const [showFullModal, setShowFullModal] = React.useState(false);
-  const [ticketDetailData, setTicketDetailData] = React.useState<TicketDetailData | null>(null);
-
-  const [creating, setCreating] = React.useState(false);
-  const [created, setCreated] = React.useState<string | null>(null);
-  const selectTicket = useAppStore((s) => s.selectTicket);
-
-  const handleReviewFull = () => {
-    const detail = buildTicketDetail(conversationState);
-    setTicketDetailData(detail);
-    setShowFullModal(true);
-  };
-
-  const handleCreate = async () => {
-    if (creating || created) return;
-    setCreating(true);
-    try {
-      const t = await createTicketFromDetail(ticketDetailData ?? buildTicketDetail(conversationState));
-      setCreated(t.ticketId);
-      setShowFullModal(false);
-      toast.success(`Ticket ${t.ticketId} created`, {
-        action: { label: "Open", onClick: () => { setCurrentView("all_tickets"); selectTicket(t.id); } },
-      });
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't create the ticket");
-    } finally {
-      setCreating(false);
-    }
-  };
-
-  return (
-    <div>
-      {/* Header */}
-      <div className="px-4 py-3 bg-gradient-to-r from-violet-600 to-indigo-600 text-white">
-        <div className="flex items-center gap-2 mb-1">
-          <TicketIcon className="w-4 h-4" />
-          <div className="text-[12px] font-semibold">Ticket Preview - Ready to Create</div>
-          <span className="ml-auto text-[10px] font-mono bg-white/15 px-1.5 py-0.5 rounded">{ticket.ticketId}</span>
-        </div>
-        <div className="text-[10px] text-white/80">All fields auto-populated by IRIS multi-agent system · Click "Review Full Details" for advanced view</div>
-      </div>
-
-      <div className="p-4 space-y-3">
-        {/* Title */}
-        <div>
-          <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Title</div>
-          <div className="text-[15px] font-semibold leading-tight">{ticket.title}</div>
-        </div>
-
-        {/* Description */}
-        <div>
-          <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Description</div>
-          <div className="text-[12px] text-muted-foreground leading-relaxed line-clamp-3">{ticket.description}</div>
-        </div>
-
-        {/* Business impact */}
-        {ticket.businessImpact && (
-          <div className="p-2.5 rounded-md bg-amber-500/5 border border-amber-500/20">
-            <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400 mb-0.5">Business Impact</div>
-            <div className="text-[12px] text-foreground/90 leading-relaxed line-clamp-2">{ticket.businessImpact}</div>
-          </div>
-        )}
-
-        {/* Key fields grid */}
-        <div className="grid grid-cols-2 gap-2">
-          <FieldBox label="Priority" value={ticket.priority} highlight />
-          <FieldBox label="Department" value={ticket.department} />
-          <FieldBox label="Assignee" value={ticket.assigneeName} icon="user" />
-          <FieldBox label="Studio" value={ticket.studio} icon="building" />
-          <FieldBox label="SLA Response" value={ticket.slaResponse} />
-          <FieldBox label="Est. Resolution" value={ticket.estimatedResolution} />
-        </div>
-
-        {/* Recommended actions */}
-        {ticket.recommendedActions && (
-          <div>
-            <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-1.5 flex items-center gap-1">
-              <Zap className="w-3 h-3 text-amber-500" />
-              Recommended Resolution
-            </div>
-            <div className="p-2.5 rounded-md bg-muted/40 border border-border text-[12px] text-foreground/90 leading-relaxed whitespace-pre-line line-clamp-3">
-              {ticket.recommendedActions.split("\n").slice(0, 3).join("\n")}
-            </div>
-          </div>
-        )}
-
-        {/* Collected fields summary */}
-        {ticket.collectedFields && ticket.collectedFields.length > 0 && (
-          <div>
-            <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-1.5 flex items-center gap-1">
-              <CheckCircle2 className="w-3 h-3 text-emerald-500" />
-              Captured Fields ({ticket.collectedFields.length})
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {ticket.collectedFields.slice(0, 8).map((f, i) => (
-                <span key={i} className="iris-chip text-[9px]">
-                  {formatFieldName(f.field)}
-                </span>
-              ))}
-              {ticket.collectedFields.length > 8 && (
-                <span className="iris-chip text-[9px]">+{ticket.collectedFields.length - 8} more</span>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Actions */}
-        <div className="space-y-2 pt-3 border-t border-border">
-          {/* Primary actions */}
-          <div className="flex items-center gap-2">
-            <button
-              onClick={handleCreate}
-              disabled={creating || Boolean(created)}
-              className="flex-1 px-3 py-2.5 rounded-lg iris-btn-premium text-[12px] flex items-center justify-center gap-1.5 iris-action-shimmer disabled:opacity-60"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              {created ? `Created ${created}` : creating ? "Creating…" : "Create & Route Ticket"}
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={handleReviewFull}
-              className="px-3 py-2.5 rounded-lg border border-violet-500/30 bg-violet-500/5 text-violet-600 dark:text-violet-400 text-[12px] font-medium hover:bg-violet-500/10 transition-colors flex items-center gap-1.5"
-            >
-              <Layers className="w-3.5 h-3.5" />
-              Review Full Details
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Advanced Modal */}
-      {showFullModal && ticketDetailData && (
-        <TicketPreviewModal
-          data={ticketDetailData}
-          onClose={() => setShowFullModal(false)}
-          onCreate={handleCreate}
-        />
-      )}
-    </div>
-  );
-}
-
-function FieldBox({ label, value, highlight, icon }: { label: string; value: string; highlight?: boolean; icon?: "user" | "building" }) {
-  return (
-    <div className="p-2 rounded-md bg-muted/30 border border-border">
-      <div className="text-[9px] font-medium uppercase tracking-wider text-muted-foreground mb-0.5">{label}</div>
-      <div className={cn("text-[11px] font-semibold flex items-center gap-1 truncate", highlight && value === "P1" && "text-amber-600 dark:text-amber-400", highlight && value === "P0" && "text-rose-600 dark:text-rose-400")}>
-        {icon === "user" && <User className="w-3 h-3 text-muted-foreground shrink-0" />}
-        {icon === "building" && <Building2 className="w-3 h-3 text-muted-foreground shrink-0" />}
-        <span className="truncate">{value}</span>
-      </div>
-    </div>
-  );
-}
-
 function ThinkingIndicator() {
   return (
     <div className="flex gap-2.5 iris-fade-in">
@@ -1488,7 +1329,7 @@ function ThinkingIndicator() {
 type UsageSummary = {
   model: string;
   priced: boolean;
-  today: { tokens: number; inputTokens: number; outputTokens: number; cachedTokens: number; costUsd: number; calls: number; myCostUsd: number };
+  today: { tokens: number; billableTokens?: number; inputTokens: number; outputTokens: number; cachedTokens: number; costUsd: number; calls: number; myCostUsd: number };
   month: { tokens: number; costUsd: number };
   limits: { dailyTokens: number | null; monthlyBudgetUsd: number | null; alertPct: number };
   withoutAi?: { today: { answered: number; total: number }; month: { answered: number; total: number } };
@@ -1537,7 +1378,7 @@ function AIUsageFooter({ refreshKey }: { refreshKey: number }) {
   // Refresh every 30s while visible; a hidden tab makes no requests and catches up on return.
   useVisibleInterval(() => setTick((t) => t + 1), 30_000);
 
-  const dayPct = u?.limits.dailyTokens ? Math.min(100, (u.today.tokens / u.limits.dailyTokens) * 100) : null;
+  const dayPct = u?.limits.dailyTokens ? Math.min(100, ((u.today.billableTokens ?? u.today.tokens) / u.limits.dailyTokens) * 100) : null;
   const monthPct = u?.limits.monthlyBudgetUsd ? Math.min(100, (u.month.costUsd / u.limits.monthlyBudgetUsd) * 100) : null;
   const warn = (pct: number | null) => pct !== null && u !== null && pct >= u.limits.alertPct;
 
@@ -1631,10 +1472,30 @@ function sleep(ms: number) {
 /** Create a ticket from an agent draft and mark that draft message as done. */
 async function createAgentDraft(messageId: string, draft: AgentTicketDraft) {
   try {
-    const { extras: _extras, ...body } = draft;
-    const prior = (body as { collectedInfo?: Record<string, unknown> }).collectedInfo ?? {};
-    const t = await ticketsApi.create({ ...body, source: "ai_assistant", collectedInfo: { ...prior, agentDraft: true } });
-    useAppStore.getState().updateAIMessage(messageId, { createdTicket: { id: t.id, ticketId: t.ticketId } });
+    // The structured answers travel with the ticket however it was approved (button or typing "yes").
+    const { extras: x, ...body } = draft;
+    const intake = x
+      ? { details: x.details, when: x.when, reporter: x.reporter, kbArticle: x.kbArticle, member: x.member, related: x.related.map((r) => r.ticketId) }
+      : undefined;
+    const t = await ticketsApi.create({
+      ...body,
+      source: "ai_assistant",
+      collectedInfo: { ...(intake ? { intake } : {}), agentDraft: true },
+      // One key per draft: retrying after a timeout returns the first ticket instead of filing a second.
+      idempotencyKey: `draft-${messageId}`.padEnd(16, "-"),
+    });
+    const store = useAppStore.getState();
+    store.updateAIMessage(messageId, { createdTicket: { id: t.id, ticketId: t.ticketId } });
+    const files = store.pendingFiles;
+    if (files.length) {
+      store.setPendingFiles([]);
+      const up = await uploadAttachments(t.id, files);
+      if (up.links.length) {
+        const live = ALL_TICKETS.find((y) => y.id === t.id);
+        if (live) { live.attachments = [...(live.attachments ?? []), ...up.links]; store.bumpData(); }
+      }
+      up.failed.forEach((m) => toast.error(`Ticket created, but a file wasn't attached. ${m}`, { duration: 10000 }));
+    }
     toast.success(`Ticket ${t.ticketId} created`);
     return t;
   } catch (e) {
@@ -1661,7 +1522,7 @@ function SourceBadge({ source, rule }: { source: "ai" | "rules"; rule?: string }
 }
 
 /** Ticket proposed by IRIS; nothing is saved until the user approves it. */
-function AgentDraftCard({ messageId, draft, created, discarded }: { messageId: string; draft: AgentTicketDraft; created?: { id: string; ticketId: string }; discarded?: boolean }) {
+function AgentDraftCard({ messageId, draft, created, discarded, superseded, intakeMessageId }: { messageId: string; draft: AgentTicketDraft; created?: { id: string; ticketId: string }; discarded?: boolean; superseded?: boolean; intakeMessageId?: string }) {
   const { setCurrentView, selectTicket, currentUser } = useAppStore();
   const [creating, setCreating] = React.useState(false);
   const p = PRIORITY_CONFIG[draft.priority];
@@ -1671,21 +1532,25 @@ function AgentDraftCard({ messageId, draft, created, discarded }: { messageId: s
 
   const create = async () => {
     setCreating(true);
-    // Persist the extra context so the owner sees it on the ticket, not just in this chat.
-    const { extras, ...rest } = draft;
-    await createAgentDraft(messageId, {
-      ...rest,
-      ...(extras ? { collectedInfo: { intake: { details: extras.details, when: extras.when, reporter: extras.reporter, kbArticle: extras.kbArticle, member: extras.member, related: extras.related.map((r) => r.ticketId) } } } : {}),
-    } as AgentTicketDraft);
+    await createAgentDraft(messageId, draft);
     setCreating(false);
+  };
+  /** Reopen the form this draft came from, with every answer still in it. */
+  const edit = () => {
+    const store = useAppStore.getState();
+    const intake = store.aiMessages.find((m) => m.id === intakeMessageId)?.intake;
+    if (!intakeMessageId || !intake) return;
+    store.updateAIMessage(intakeMessageId, { intake: { ...intake, done: false } });
+    store.updateAIMessage(messageId, { discarded: true, superseded: true });
+    document.getElementById(`msg-${intakeMessageId}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
   const discard = () => useAppStore.getState().updateAIMessage(messageId, { discarded: true });
 
   // Fallbacks for AI-proposed drafts that come without the intake extras.
   const reporter = x?.reporter ?? { name: currentUser.name, role: currentUser.role };
-  const fmtMins = (m: number) => (m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`);
-  const sla = x ? `${x.slaResponse} response · ${x.slaResolution} resolution` : p ? `${fmtMins(p.responseMins)} response · ${fmtMins(p.resolutionMins)} resolution` : undefined;
-  const closure = x?.expectedClosure ?? (p ? new Date(Date.now() + p.resolutionMins * 60_000).toLocaleString("en-IN", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : undefined);
+  const target = slaPreview(draft.priority);
+  const sla = `${target.response} to respond · ${target.resolution} to resolve`;
+  const closure = x?.expectedClosure ?? target.resolveByLabel;
   const steps = x?.actionSteps ?? (draft.recommendedResolution ? draft.recommendedResolution.split(/\n+/).map((l) => l.replace(/^\s*(\d+[.)]|[-*•])\s*/, "")).filter(Boolean) : []);
   const depts = (x?.departmentsInvolved ?? draft.departmentCodes ?? (draft.departmentCode ? [draft.departmentCode] : [])).map((c) => DEPT_MAP[c]?.name ?? c);
   const d = x?.details ?? {};
@@ -1715,7 +1580,7 @@ function AgentDraftCard({ messageId, draft, created, discarded }: { messageId: s
     <div className={cn(discarded && "opacity-60")}>
       <div className="px-4 py-3 bg-gradient-to-r from-violet-600 to-indigo-600 text-white flex items-center gap-2">
         <TicketIcon className="w-4 h-4" />
-        <div className="text-[12px] font-semibold">{discarded ? "Draft discarded" : created ? "Ticket created" : "Ticket draft - review before approving"}</div>
+        <div className="text-[12px] font-semibold">{superseded ? "Draft reopened for changes" : discarded ? "Draft discarded" : created ? "Ticket created" : "Ticket draft - review before approving"}</div>
         {p && <span className="ml-auto text-[10px] font-semibold bg-white/15 px-1.5 py-0.5 rounded">{p.label}</span>}
       </div>
       <div className="p-4 space-y-3">
@@ -1792,6 +1657,8 @@ function AgentDraftCard({ messageId, draft, created, discarded }: { messageId: s
                 Open ticket<ArrowRight className="w-3 h-3 ml-1" />
               </Button>
             </>
+          ) : superseded ? (
+            <span className="text-[11px] text-muted-foreground">Replaced. Finish the reopened form to get a new draft.</span>
           ) : discarded ? (
             <>
               <span className="text-[11px] text-muted-foreground">Discarded. Nothing was saved.</span>
@@ -1799,10 +1666,15 @@ function AgentDraftCard({ messageId, draft, created, discarded }: { messageId: s
             </>
           ) : (
             <>
-              <span className="text-[11px] text-muted-foreground hidden sm:inline">Want changes? Tell IRIS below.</span>
+              <span className="text-[11px] text-muted-foreground hidden sm:inline">Want changes? {intakeMessageId ? "Edit the form, or just" : "Just"} type them below.</span>
               <Button size="sm" variant="outline" className="ml-auto h-8 text-[12px] text-rose-600 border-rose-500/30 hover:bg-rose-500/5" onClick={discard} disabled={creating}>
                 <X className="w-3.5 h-3.5 mr-1" />Discard draft
               </Button>
+              {intakeMessageId && (
+                <Button size="sm" variant="outline" className="h-8 text-[12px]" onClick={edit} disabled={creating}>
+                  <Edit2 className="w-3.5 h-3.5 mr-1" />Edit
+                </Button>
+              )}
               <Button size="sm" className="h-8 text-[12px]" onClick={create} disabled={creating}>
                 {creating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <><CheckCircle2 className="w-3.5 h-3.5 mr-1.5" />Approve &amp; create</>}
               </Button>

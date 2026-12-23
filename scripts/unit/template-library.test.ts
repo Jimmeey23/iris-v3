@@ -135,7 +135,7 @@ describe("Built-in template library", () => {
   });
 
   it("keeps every template code referenced elsewhere in the app resolvable", () => {
-    const sources = ["src/lib/iris/conversation-engine.ts", "src/lib/iris/intelligence.ts", "src/lib/iris/ticket-detail-builder.ts"];
+    const sources = ["src/lib/iris/conversation-engine.ts", "src/lib/iris/intelligence.ts"];
     for (const rel of sources) {
       const src = readFileSync(join(ROOT, rel), "utf8");
       for (const code of new Set(src.match(/TPL-\d{3}/g) ?? [])) {

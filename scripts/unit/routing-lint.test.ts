@@ -4,7 +4,7 @@ import { lintRoutingCondition } from "../../src/lib/iris/routing-lint";
 
 describe("lintRoutingCondition", () => {
   it("accepts conditions the engine can evaluate", () => {
-    expect(lintRoutingCondition("category=Facilities AND subcategory=HVAC")).toEqual([]);
+    expect(lintRoutingCondition("category=Scheduling AND subcategory=Time Change")).toEqual([]);
     expect(lintRoutingCondition("studio.city=Bengaluru")).toEqual([]);
     expect(lintRoutingCondition("priority>=P1 OR tags~=vip")).toEqual([]);
     expect(lintRoutingCondition('category="Repair and Maintenance"')).toEqual([]);
@@ -16,6 +16,10 @@ describe("lintRoutingCondition", () => {
     expect(problems[0]).toContain("client.tier");
     // Confirms the lint reflects real engine behaviour.
     expect(matchesRoutingCondition("client.tier=VIP", { priority: "P0" })).toBe(false);
+  });
+
+  it("flags a category no ticket is filed under", () => {
+    expect(lintRoutingCondition("category=Facilities AND subcategory=HVAC")[0]).toContain("Facilities");
   });
 
   it("flags empty, malformed, bad-priority and text-range clauses", () => {

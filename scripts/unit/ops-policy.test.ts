@@ -110,10 +110,10 @@ describe("Escalation decision (ported from v2's applyEscalations)", () => {
   });
 
   it("spreads consecutive levels: level N needs afterHours x N past the target", () => {
-    // 8h past: level 2 needs 8h -> due exactly now; level 3 needs 12h -> not yet.
-    expect(escalationDecision(ticket({ escalationLevel: 1 }), s, now)).toEqual({ escalate: true, nextLevel: 2 });
-    expect(escalationDecision(ticket({ escalationLevel: 2 }), s, now)).toEqual({ escalate: false, reason: "not-due" });
-    const later = new Date("2026-11-08T16:00:00Z"); // 12h past
+    // Levels are at least 6h apart even when the setting is 4h. 8h past: level 2 needs 12h -> not yet.
+    expect(escalationDecision(ticket({ escalationLevel: 1 }), s, now)).toEqual({ escalate: false, reason: "not-due" });
+    expect(escalationDecision(ticket({ escalationLevel: 1 }), s, new Date("2026-11-08T16:00:00Z"))).toEqual({ escalate: true, nextLevel: 2 });
+    const later = new Date("2026-11-08T22:00:00Z"); // 18h past
     expect(escalationDecision(ticket({ escalationLevel: 2 }), s, later)).toEqual({ escalate: true, nextLevel: 3 });
   });
 
@@ -126,9 +126,8 @@ describe("Escalation decision (ported from v2's applyEscalations)", () => {
   });
 
   it("writes a reason a human can read", () => {
-    expect(escalationReason(2, 4)).toBe(
-      "Automatic escalation level 2: SLA unresolved more than 4h past the resolution target.",
-    );
+    expect(escalationReason(1, 6)).toBe("Automatic escalation level 1: SLA unresolved more than 6h past the resolution target.");
+    expect(escalationReason(2, 6)).toBe("Automatic escalation level 2: still unresolved 6h after level 1.");
   });
 });
 

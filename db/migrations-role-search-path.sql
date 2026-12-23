@@ -12,4 +12,9 @@
 -- Undo: alter role neondb_owner reset search_path;
 -- ============================================================================
 
-alter role neondb_owner set search_path = iris, public;
+-- The role only exists on Neon; a local or CI database is skipped instead of failing.
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'neondb_owner') then
+    execute 'alter role neondb_owner set search_path = iris, public';
+  end if;
+end $$;

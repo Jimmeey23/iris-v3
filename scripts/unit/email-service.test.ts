@@ -36,8 +36,8 @@ const BASE_TICKET = {
 };
 
 describe("Email Renderer & Styled Templates", () => {
-  it("renders accurate, table-based, XSS-safe HTML and plain text for all 13 lifecycle events", () => {
-    expect(NOTIFICATION_EMAIL_CATALOG).toHaveLength(13);
+  it("renders accurate, table-based, XSS-safe HTML and plain text for all 15 lifecycle events", () => {
+    expect(NOTIFICATION_EMAIL_CATALOG).toHaveLength(15);
 
     for (const entry of NOTIFICATION_EMAIL_CATALOG) {
       const out = renderNotificationEmail({
@@ -63,7 +63,7 @@ describe("Email Renderer & Styled Templates", () => {
       expect(out.html).not.toContain("<Studio A>");
       expect(out.html).toContain("&lt;Studio A&gt;");
       // Must include deep-link to exact ticket
-      expect(out.html).toContain("https://iris.physique57india.com/?ticket=tkt_test_99");
+      expect(out.html).toContain("https://iris.physique57india.com/tickets/P57-00999");
       // Must render critical red tone for P0 (#b91c1c)
       expect(out.html).toContain("#b91c1c");
       // Email client compatibility: no CSS grid or flex layouts

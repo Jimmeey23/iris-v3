@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { withUser } from "@/lib/server/db";
+import { detachedClient } from "@/lib/server/db";
 import { dbError, requireSession } from "@/lib/server/auth";
 import { RANGES, runReport, type RangeId, type ReportFilters } from "@/lib/server/report-engine";
 import { EXPORT_FORMATS, exportReport, slug, type ExportFormat } from "@/lib/server/report-export";
@@ -35,7 +35,7 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/api/reports/
   const filters: ReportFilters = { studios: list("studio"), departments: list("department"), priorities: list("priority"), statuses: list("status") };
 
   try {
-    const result = await withUser(auth.session.user_id, (c) => runReport(c, code, range, filters, auth.session.user_id));
+    const result = await runReport(detachedClient(auth.session.user_id), code, range, filters, auth.session.user_id);
     if (!formatParam) return NextResponse.json(result);
     if (!result.available) return NextResponse.json({ error: result.reason }, { status: 409 });
 

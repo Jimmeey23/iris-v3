@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
-import { isSandboxRequest, withUser } from "@/lib/server/db";
+import { detachedClient, isSandboxRequest } from "@/lib/server/db";
 import { requireSession } from "@/lib/server/auth";
 import { RateLimitError, enforceRateLimit, userKey } from "@/lib/server/rate-limit";
 import { runTurn } from "@/lib/server/agent";
@@ -76,13 +76,13 @@ export async function POST(request: Request) {
         { status: aiCfg.budgetExceeded ? 429 : 503 },
       );
     }
-    const out = await withUser(auth.session.user_id, async (c) => {
-      const name =
-        (await c.query("select name from employees where id = $1", [auth.session.employee_id])).rows[0]?.name ?? auth.session.email;
-      return runTurn(c, history, message, name, auth.session.user_id, {
-        primaryModel: aiCfg.primaryModel,
-        fallbackModel: aiCfg.fallbackModel,
-      });
+    // Never hold a pooled connection while the model is thinking (see detachedClient).
+    const c = detachedClient(auth.session.user_id);
+    const name =
+      (await c.query("select name from employees where id = $1", [auth.session.employee_id])).rows[0]?.name ?? auth.session.email;
+    const out = await runTurn(c, history, message, name, auth.session.user_id, {
+      primaryModel: aiCfg.primaryModel,
+      fallbackModel: aiCfg.fallbackModel,
     });
     return NextResponse.json(out);
   } catch (err) {

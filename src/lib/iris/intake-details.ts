@@ -9,11 +9,14 @@
  * and dynamic tags.
  */
 import { ALL_TICKETS } from "./sample-tickets";
-import { DEPARTMENTS, DEPT_MAP, EMPLOYEES, EMPLOYEE_MAP, PRIORITY_CONFIG, STUDIO_MAP } from "./types";
+import { DEPARTMENTS, DEPT_MAP, EMPLOYEES, EMPLOYEE_MAP, STUDIO_MAP } from "./types";
 import { KNOWLEDGE_ARTICLES } from "./knowledge-base-data";
 import { TEMPLATE_MAP } from "./templates";
 import type { AgentTicketDraft, CurrentUser, IntakeState } from "./store";
 import { descriptionText } from "./description-format";
+import { slaPreview } from "./sla-display";
+import { pinWhen } from "./when";
+import { realMomenceId } from "./momence-id";
 import { FIELDS, fieldsFor, isSpecial, missingFields } from "./intake-schema";
 
 // ── Questions ────────────────────────────────────────────────────────────────
@@ -32,11 +35,11 @@ export function detailsFromText(text: string): Record<string, string> {
   const quote = /["“]([^"”]{6,})["”]/.exec(text)?.[1];
   if (quote) out.verbatim = quote.trim();
   const t = text.toLowerCase();
-  if (/\b(cancel (my|her|his) membership|leave|quit|never coming back|review|refund or)\b/.test(t)) out.sentiment = "Threatening to leave";
+  if (/\b(cancel(ling)? (my|her|his|their|the) (membership|package)|(wants?|going|threaten(s|ed|ing)?|planning) to (leave(?! (early|now|class|the class|before|at|by|after))|quit|cancel (her|his|their|my|the) |stop coming)|leav(e|ing) (physique|p57|us|the studio for good)|quit(ting)? (physique|p57)|never coming back|won'?t (come|be) back|(bad|negative|one[- ]star|google) review|refund or)\b/.test(t)) out.sentiment = "Threatening to leave";
   else if (/\b(furious|angry|shouting|yelled|rude|livid)\b/.test(t)) out.sentiment = "Angry";
-  else if (/\b(frustrat|annoyed|upset|irritated|fed up)\w*/.test(t)) out.sentiment = "Frustrated";
-  else if (/\b(disappoint|unhappy|sad|not happy)\w*/.test(t)) out.sentiment = "Disappointed";
-  if (/\b(injur|bleed|fell|faint|collapsed|ambulance|hurt)\w*/.test(t)) out.injury = /ambulance|hospital|collapsed|faint/.test(t) ? "Needs medical attention" : "Minor (first aid)";
+  else if (/\b(frustrat(ed|ing|ion)|annoyed|upset|irritated|fed up)\b/.test(t)) out.sentiment = "Frustrated";
+  else if (/\b(disappoint(ed|ing|ment)|unhappy|sad|not happy)\b/.test(t)) out.sentiment = "Disappointed";
+  if (/\b(injur(y|ed|ies)|bleeding|fell (down|off|over|on)|faint(ed|ing)|collapsed|ambulance|(got|was|is|were) hurt|hurt (her|his|their|my))\b/.test(t.replace(/\b(no|not|nobody|without|wasn'?t|never)( one)?( (was|got|is|any))? (injur\w*|hurt)/g, " "))) out.injury = /ambulance|hospital|collapsed|fainted/.test(t) ? "Needs medical attention" : "Minor (first aid)";
   if (/\b(out of order|not working|broken|dead|won'?t turn on)\b/.test(t)) out.usable = "Out of use";
   return out;
 }
@@ -123,7 +126,6 @@ export type DraftExtras = {
   details: Record<string, string>;
 };
 
-const mins = (m: number) => (m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`);
 
 /** Best Knowledge Base guide for this sub-category (via its linked ticket forms, then by name). */
 function kbFor(category: string | null, subcategory: string | null) {
@@ -156,7 +158,10 @@ export function buildRichDraft(s: IntakeState, user: CurrentUser): { draft: Agen
   const studio = s.studioCode ? STUDIO_MAP[s.studioCode] : undefined;
   const who = s.member?.name ?? s.clientNameHint ?? undefined;
   const d = s.details ?? {};
-  const p = PRIORITY_CONFIG[s.priority];
+  const sla = slaPreview(s.priority);
+  const when = pinWhen(s.when);
+  const memberId = realMomenceId(s.member?.id);
+  const sessionId = realMomenceId(s.session?.id);
 
   // Departments involved: the routed one, plus who else has to act.
   const manual = s.manualRouting && (s.manualRouting.departmentCode || s.manualRouting.ownerId) ? s.manualRouting : null;
@@ -211,7 +216,7 @@ export function buildRichDraft(s: IntakeState, user: CurrentUser): { draft: Agen
   const related = ALL_TICKETS.filter(
     (t) =>
       t.status !== "resolved" && t.status !== "closed" &&
-      ((s.member && t.clientMomenceId === s.member.id) || (s.studioCode && t.studioCode === s.studioCode && s.subcategory && t.subcategory === s.subcategory)),
+      ((memberId && t.clientMomenceId === memberId) || (s.studioCode && t.studioCode === s.studioCode && s.subcategory && t.subcategory === s.subcategory)),
   )
     .slice(0, 5)
     .map((t) => ({ id: t.id, ticketId: t.ticketId, title: t.title, status: t.status }));
@@ -251,31 +256,30 @@ export function buildRichDraft(s: IntakeState, user: CurrentUser): { draft: Agen
     section(
       "Context",
       [
-        s.when && `When: ${s.when}`,
+        when && `When: ${when}`,
         studio && `Studio: ${studio.name}${s.area ? ` · ${s.area}` : ""}`,
-        s.session && `Class: ${s.session.name}${s.session.subtitle ? ` · ${s.session.subtitle}` : ""} (${s.session.id})`,
+        s.session && `Class: ${s.session.name}${s.session.subtitle ? ` · ${s.session.subtitle}` : ""}${sessionId ? ` (${sessionId})` : ""}`,
         s.trainer && `Trainer: ${s.trainer.name}`,
         s.classFormat && !s.session && `Format: ${s.classFormat}`,
       ].filter(Boolean) as string[],
     ),
-    section("Member profile", snap ? memberLines(snap) : s.member ? [`${s.member.name} (${s.member.id})`] : null),
+    section("Member profile", snap ? memberLines(snap) : s.member ? [`${s.member.name}${memberId ? ` (${memberId})` : " (not found in Momence)"}`] : null),
     section("Related open tickets", related.map((r) => `${r.ticketId} - ${r.title}`)),
   ].join("\n");
   const description = descriptionText(rawDescription);
 
-  const due = new Date(Date.now() + p.resolutionMins * 60_000);
   const extras: DraftExtras = {
     reporter: { name: user.name, role: user.role, email: user.email },
     owner,
     departmentsInvolved,
-    slaResponse: mins(p.responseMins),
-    slaResolution: mins(p.resolutionMins),
-    expectedClosure: due.toLocaleString("en-IN", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }),
+    slaResponse: sla.response,
+    slaResolution: sla.resolution,
+    expectedClosure: sla.resolveByLabel,
     actionSteps,
     kbArticle: kb ? { id: kb.id, title: kb.title } : undefined,
     related,
     member: snap ?? undefined,
-    when: s.when,
+    when: when || null,
     details: d,
   };
 
@@ -290,12 +294,14 @@ export function buildRichDraft(s: IntakeState, user: CurrentUser): { draft: Agen
     departmentCodes: departmentsInvolved,
     assigneeId: owner?.id,
     affectedClient: who,
-    clientMomenceId: s.member?.id,
-    bookingId: s.session?.id,
+    clientMomenceId: memberId,
+    bookingId: sessionId,
     severity: d.injury === "Needs medical attention" || d.usable === "Safety risk" ? "sev-1" : undefined,
     businessImpact: [d.impact, d.sentiment && `Client mood: ${d.sentiment}`].filter(Boolean).join(" · ") || undefined,
     recommendedResolution: actionSteps.map((x, i) => `${i + 1}. ${x}`).join("\n"),
     tags: [...tags].slice(0, 20),
+    // Set once the reporter taps a priority (or the report itself is urgent): routing rules keep it.
+    ...(s.prioritySuggested ? {} : { manualPriority: true }),
     ...(manual
       ? { manualRouting: true }
       : s.routing?.ruleId

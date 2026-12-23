@@ -190,9 +190,9 @@ export function getStudioRoomsForStudio(studioNameOrId?: string): StudioRoom[] {
   const low = studioNameOrId.toLowerCase();
   if (low.includes("kwality") || low.includes("kemps")) return STUDIO_LAYOUTS.kwality.rooms;
   if (low.includes("supreme") || low.includes("bandra") || low.includes("shq")) return STUDIO_LAYOUTS.supreme.rooms;
-  if (low.includes("kenkere") || low.includes("indiranagar")) return STUDIO_LAYOUTS.kenkere.rooms;
+  if (low.includes("kenkere") || low.includes("lavelle")) return STUDIO_LAYOUTS.kenkere.rooms;
   if (low.includes("courtside")) return STUDIO_LAYOUTS.courtside.rooms;
-  if (low.includes("copper") || low.includes("cloves")) return STUDIO_LAYOUTS.copper.rooms;
+  if (low.includes("copper") || low.includes("cloves") || low.includes("indiranagar")) return STUDIO_LAYOUTS.copper.rooms;
   return STUDIO_LAYOUTS.kwality.rooms;
 }
 

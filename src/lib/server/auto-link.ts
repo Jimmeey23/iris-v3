@@ -25,8 +25,8 @@ const sig = (a: string) => ({
   // trainer name on unrelated issues, e.g. bike repairs).
   trainer: `(case when ${a}.category in ('Trainer Feedback', 'Class Experience')
               then nullif(coalesce(nullif(lower(trim(${a}.collected_info->>'trainer')), ''), ${D(a, "trainer")}), 'not named') end)`,
-  klass: `coalesce(${D(a, "session")}, ${D(a, "sessionName")}, nullif(lower(trim(${a}.booking_id)), ''))`,
-  member: `nullif(trim(${a}.client_momence_id), '')`,
+  klass: `coalesce(${D(a, "session")}, ${D(a, "sessionName")}, nullif(nullif(lower(trim(${a}.booking_id)), ''), 'manual'))`,
+  member: `nullif(nullif(trim(${a}.client_momence_id), ''), 'manual')`,
   partner: `(case when length(coalesce(${D(a, "partnerName")}, ${D(a, "eventName")}, '')) > 5
                    and coalesce(${D(a, "partnerName")}, ${D(a, "eventName")}) <> 'event'
               then coalesce(${D(a, "partnerName")}, ${D(a, "eventName")}) end)`,

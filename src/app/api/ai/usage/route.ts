@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { withUser } from "@/lib/server/db";
 import { dbError, requireSession } from "@/lib/server/auth";
-import { loadEffectiveAiConfig } from "@/lib/server/ai-config";
+import { BILLABLE_TOKENS, loadEffectiveAiConfig } from "@/lib/server/ai-config";
 import { isPriced } from "@/lib/server/ai-pricing";
 
 /** Real AI spend (org-wide and yours) for today and this month, in IST, plus the limits from Settings. */
@@ -16,6 +16,7 @@ export async function GET() {
                   date_trunc('month', now() at time zone 'Asia/Kolkata') at time zone 'Asia/Kolkata' as month_start)
          select
            coalesce(sum(input_tokens + cache_read_tokens + cache_write_tokens + output_tokens) filter (where created_at >= day_start), 0)::bigint as today_tokens,
+           coalesce(sum(${BILLABLE_TOKENS}) filter (where created_at >= day_start), 0)::bigint as today_billable,
            coalesce(sum(input_tokens + cache_read_tokens + cache_write_tokens) filter (where created_at >= day_start), 0)::bigint as today_input,
            coalesce(sum(output_tokens) filter (where created_at >= day_start), 0)::bigint as today_output,
            coalesce(sum(cache_read_tokens) filter (where created_at >= day_start), 0)::bigint as today_cached,
@@ -51,6 +52,8 @@ export async function GET() {
       priced: isPriced(aiCfg.primaryModel),
       today: {
         tokens: Number(data.today_tokens),
+        /** What counts toward the daily limit: cache reads at a tenth. */
+        billableTokens: Number(data.today_billable),
         inputTokens: Number(data.today_input),
         outputTokens: Number(data.today_output),
         cachedTokens: Number(data.today_cached),

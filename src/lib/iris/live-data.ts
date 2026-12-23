@@ -9,6 +9,7 @@ import {
   EMPLOYEES, DEPARTMENTS, STUDIOS, EMPLOYEE_MAP, DEPT_MAP, STUDIO_MAP, PRIORITY_CONFIG,
   type Employee, type Department, type Studio, type Priority,
 } from "./types";
+import { setSlaRules } from "./sla-display";
 import { useAppStore } from "./store";
 import { useSettingsStore } from "./settings-store";
 import { useUserCollections } from "./user-collections";
@@ -127,6 +128,7 @@ export function hydrateReference(data: {
   replaceArray(EMPLOYEES, activeEmployees);
   replaceMap(EMPLOYEE_MAP, allEmployees.map((e) => [e.id, e]));
 
+  setSlaRules(data.sla, data.publicSettings?.["sla.business_hours"]);
   for (const s of data.sla) {
     const cfg = PRIORITY_CONFIG[s.priority as Priority];
     if (cfg) {
@@ -194,14 +196,51 @@ export function upsertTicket(raw: any) {
 }
 
 export async function loadAll() {
-  const [ref, tk] = await Promise.all([api("/api/reference"), api<{ tickets: any[] }>("/api/tickets")]);
+  const [ref, tk] = await Promise.all([api("/api/reference"), api<{ tickets: any[]; now?: string }>("/api/tickets")]);
   hydrateReference(ref);
   hydrateTickets(tk.tickets);
+  syncedAt = tk.now ?? null;
 }
 
 /** Tickets only: for background refreshes where reference data hasn't changed. */
 export async function loadTickets() {
-  hydrateTickets((await api<{ tickets: any[] }>("/api/tickets")).tickets);
+  const r = await api<{ tickets: any[]; now?: string }>("/api/tickets");
+  hydrateTickets(r.tickets);
+  syncedAt = r.now ?? null;
+}
+
+/** Server time of the last sync; the next refresh asks only for what changed since. */
+let syncedAt: string | null = null;
+let syncing = false;
+
+/** Merge tickets changed since the last sync. Cheap enough to run every minute from an open tab. */
+export async function syncTickets(): Promise<number> {
+  if (syncing) return 0;
+  if (!syncedAt) { await loadTickets(); useAppStore.getState().bumpData(); return ALL_TICKETS.length; }
+  syncing = true;
+  try {
+    // Overlap by 5s so a write committed during the last sync isn't missed.
+    const since = new Date(new Date(syncedAt).getTime() - 5_000).toISOString();
+    const r = await api<{ tickets: any[]; now?: string }>(`/api/tickets?since=${encodeURIComponent(since)}`);
+    let changed = 0;
+    for (const raw of r.tickets) {
+      const t = reviveTicket(raw);
+      const i = ALL_TICKETS.findIndex((x) => x.id === t.id);
+      if (i < 0) { ALL_TICKETS.unshift(t); changed++; }
+      else if (ALL_TICKETS[i].updatedAt !== t.updatedAt || ALL_TICKETS[i].comments.length !== t.comments.length || ALL_TICKETS[i].activities.length !== t.activities.length) {
+        Object.assign(ALL_TICKETS[i], t);
+        changed++;
+      }
+    }
+    if (changed) {
+      ALL_TICKETS.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      useAppStore.getState().bumpData();
+    }
+    syncedAt = r.now ?? syncedAt;
+    return changed;
+  } finally {
+    syncing = false;
+  }
 }
 
 export async function reloadReference() {
@@ -275,29 +314,3 @@ export const ticketsApi = {
     useAppStore.getState().bumpData();
   },
 };
-
-/** Create a ticket from the AI assistant's preview data. */
-export async function createTicketFromDetail(d: import("./ticket-detail-builder").TicketDetailData) {
-  const assignee = d.routing?.selectedAssignee?.id;
-  return ticketsApi.create({
-    title: d.title,
-    description: d.description,
-    category: d.category,
-    subcategory: d.subcategory,
-    priority: d.priority,
-    studioCode: d.studioCode && STUDIO_MAP[d.studioCode] ? d.studioCode : undefined,
-    departmentCode: d.routing?.departmentCode && DEPT_MAP[d.routing.departmentCode] ? d.routing.departmentCode : undefined,
-    assigneeId: assignee && EMPLOYEE_MAP[assignee] ? assignee : undefined,
-    affectedClient: d.affectedClient,
-    clientMomenceId: d.clientMomenceId,
-    membershipId: d.membershipId,
-    bookingId: d.bookingId,
-    severity: d.severity,
-    businessImpact: d.businessImpact,
-    operationalImpact: d.operationalImpact,
-    recommendedResolution: d.resolution?.recommendedActions?.map((a) => `${a.step}. ${a.action}`).join("\n"),
-    tags: d.tags,
-    source: "ai_assistant",
-    collectedInfo: { sentiment: d.sentiment, clientContact: d.clientContact, sessionTime: d.sessionTime, instructor: d.instructor },
-  });
-}

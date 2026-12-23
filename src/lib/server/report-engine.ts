@@ -276,7 +276,13 @@ export const REPORT_SPECS: Record<string, Spec> = {
   "RPT-007": { kind: "trend", bucket: "month" },
   "RPT-008": { kind: "group", dim: "t.priority || ' · ' || t.category", label: "Priority · Category", where: "t.resolved_at is not null", order: "avg_res_h desc nulls last" },
   "RPT-009": responseBy("t.priority", "Priority", "label"),
-  "RPT-010": { kind: "unavailable", reason: NOT_TRACKED("ticket reopens") },
+  "RPT-010": table(
+    `select a.created_at, t.ticket_id, t.title, t.priority, coalesce(t.studio_name, '-') as studio, coalesce(t.assignee_name, 'Unassigned') as owner, t.status, coalesce(a.actor_name, 'System') as actor
+       from ticket_activities a join v_tickets_full t on t.id = a.ticket_id
+      where a.activity_type = 'reopened' and ($1::int is null or a.created_at >= now() - make_interval(days => $1::int)) ${FILTER_MARK}
+      order by a.created_at desc limit ${ROW_LIMIT + 1}`,
+    ["Reopened on", "Ticket", "Title", "Priority", "Studio", "Owner", "Status now", "Reopened by"],
+  ),
   "RPT-011": { kind: "list", where: "t.escalation_level > 0", order: "t.escalation_level desc, t.created_at desc" },
   "RPT-012": { kind: "group", dim: "t.category", label: "Category" },
   "RPT-013": { kind: "group", dim: "t.category || ' › ' || coalesce(t.subcategory, '-')", label: "Category › Subcategory" },
@@ -371,7 +377,15 @@ export const REPORT_SPECS: Record<string, Spec> = {
     { chart: "bar" },
   ),
   "RPT-044": { kind: "list", where: "t.assignee_id is not null", order: "t.assignee_name, t.created_at desc" },
-  "RPT-045": { kind: "unavailable", reason: NOT_TRACKED("which departments shared a ticket") },
+  "RPT-045": table(
+    `select array_to_string(array(select coalesce(d.name, x.code) from unnest(k.department_codes) with ordinality as x(code, n) left join departments d on d.code = x.code order by x.n), ' + ') as departments,
+            count(*)::int as tickets, count(*) filter (where ${OPEN})::int as open, ${IN_SLA_PCT} as sla_pct,
+            round(avg(${RES_H}) filter (where t.resolved_at is not null)::numeric, 1) as avg_res_h
+       from v_tickets_full t join tickets k on k.id = t.id
+      where ${RANGE} and cardinality(k.department_codes) > 1 group by 1 order by tickets desc`,
+    ["Departments involved", "Tickets", "Open", "Within SLA %", "Avg resolution (h)"],
+    { chart: "bar" },
+  ),
   "RPT-046": { kind: "group", dim: "coalesce(t.assignee_name, 'Unassigned')", label: "Employee", where: OPEN },
   "RPT-047": table(
     `select e.name, d.name, array_to_string(e.skills, ', ') from employees e left join departments d on d.code = e.department_code

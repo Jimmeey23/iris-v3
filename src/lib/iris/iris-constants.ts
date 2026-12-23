@@ -7,6 +7,7 @@ export const IRIS_STUDIOS = [
   { id: "kenkere", name: "Kenkere House, Bengaluru", city: "Bengaluru", region: "Bengaluru", momenceLocationId: null, address: "Kenkere House, Bengaluru" },
   { id: "courtside", name: "Courtside, Mumbai", city: "Mumbai", region: "Mumbai", momenceLocationId: 181416, address: "Courtside, Mumbai" },
   { id: "copper", name: "the Studio by Copper & Cloves, Bengaluru", city: "Bengaluru", region: "Bengaluru", momenceLocationId: null, address: "the Studio by Copper & Cloves, Bengaluru" },
+  { id: "popup", name: "Pop Up Studio", city: "Mumbai", region: "Mumbai", momenceLocationId: null, address: "Pop-up Location, Mumbai" },
 ] as const;
 
 export const IRIS_DEPARTMENTS = [
@@ -35,7 +36,10 @@ export const CATEGORY_DEPARTMENT: Record<string, string> = {
   "Internal Operations & Admin": "operations",
 };
 
-// SLA Hours from reference repo (the one SLA table)
+/**
+ * Rough working-hours estimate per priority, used only for the built-in templates' own
+ * "estimated resolution" figure. The SLA shown to staff comes from ./sla-display.ts.
+ */
 export const PRIORITY_SLA_HOURS: Record<"critical" | "high" | "medium" | "low", number> = {
   critical: 12,
   high: 16,
@@ -49,10 +53,13 @@ export const CRITICAL_SUBS = new Set([
   "Panic Button Malfunction", "Suspicious Individuals Inside Studio",
   "Data Breach Concerns", "Handling of Medical Emergencies", "Unlocked Doors",
   "Fire Drills Not Conducted", "Fire Safety Compliance", "Staff Theft",
+  "Member Injury During Class",
+  "Theft by Other Members", "Theft During Busy Hours", "Issues with Valet Theft", "Personal Items Taken from Trainer Area",
   "Locker Theft", "Stolen Personal Items", "Personal Safety Concerns", "Trespassing Concerns",
 ]);
 
 export const HIGH_SUBS = new Set([
+  "Physical Discomfort During Class (cramping / dizziness)", "Staff Security Concerns", "Reporting Suspicious Activity",
   "AC & Ventilation Repairs", "Washroom & Plumbing Repairs",
   "PowerCycle Bike Malfunction & Repairs", "Resistance Bands & Small Equipment Repairs",
   "Strength Studio Equipment Repairs", "Audio, Mic & Headphone Malfunction",

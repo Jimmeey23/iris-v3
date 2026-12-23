@@ -41,17 +41,24 @@ export type IntakeDraft = {
   updatedAt: string;
 };
 
+/** A saved set of Analytics filters: the page's own query string, so it reopens exactly. */
+export type SavedAnalyticsView = { id: string; name: string; query: string; createdAt: string };
+
 export const MAX_SAVED_VIEWS = 12;
 export const MAX_INTAKE_DRAFTS = 3;
 
 const VIEWS_KEY = "saved_ticket_views";
 const DRAFTS_KEY = "intake_drafts";
+const ANALYTICS_KEY = "saved_analytics_views";
 /** Bump the version to show a new tour to everyone again. */
 export const TOUR_KEY = "tour_v3_completed_at";
 
 type Store = {
   views: SavedTicketView[];
   drafts: IntakeDraft[];
+  analyticsViews: SavedAnalyticsView[];
+  saveAnalyticsView: (name: string, query: string) => Promise<void>;
+  deleteAnalyticsView: (id: string) => Promise<void>;
   /** null until preferences have loaded, so the tour never flashes for people who finished it. */
   tourCompletedAt: string | null | undefined;
   completeTour: () => Promise<void>;
@@ -85,6 +92,7 @@ async function persist(key: string, value: unknown) {
 export const useUserCollections = create<Store>()((set, get) => ({
   views: [],
   drafts: [],
+  analyticsViews: [],
   tourCompletedAt: undefined,
 
   hydrate: (extra) => {
@@ -92,6 +100,7 @@ export const useUserCollections = create<Store>()((set, get) => ({
     set({
       views: asArray<SavedTicketView>(e[VIEWS_KEY], (x) => x && typeof x.id === "string" && typeof x.name === "string" && x.filters),
       drafts: asArray<IntakeDraft>(e[DRAFTS_KEY], (x) => x && typeof x.id === "string" && x.payload && typeof x.payload === "object"),
+      analyticsViews: asArray<SavedAnalyticsView>(e[ANALYTICS_KEY], (x) => x && typeof x.id === "string" && typeof x.name === "string" && typeof x.query === "string"),
       tourCompletedAt: typeof e[TOUR_KEY] === "string" ? (e[TOUR_KEY] as string) : null,
     });
   },
@@ -101,6 +110,25 @@ export const useUserCollections = create<Store>()((set, get) => ({
     set({ tourCompletedAt: at });
     // Best effort: if the save fails the tour simply shows again next sign-in.
     await persist(TOUR_KEY, at).catch(() => {});
+  },
+
+  saveAnalyticsView: async (rawName, query) => {
+    const prev = get().analyticsViews;
+    const name = rawName.trim().slice(0, 60);
+    if (!name) throw new Error("Give the view a name");
+    const same = prev.find((v) => v.name.toLowerCase() === name.toLowerCase());
+    if (!same && prev.length >= MAX_SAVED_VIEWS) throw new Error(`You can keep up to ${MAX_SAVED_VIEWS} saved views. Delete one first.`);
+    const saved = { id: same?.id ?? newId("av"), name, query, createdAt: same?.createdAt ?? new Date().toISOString() };
+    const next = same ? prev.map((v) => (v.id === same.id ? saved : v)) : [...prev, saved];
+    set({ analyticsViews: next });
+    try { await persist(ANALYTICS_KEY, next); } catch (err) { set({ analyticsViews: prev }); throw err; }
+  },
+
+  deleteAnalyticsView: async (id) => {
+    const prev = get().analyticsViews;
+    const next = prev.filter((v) => v.id !== id);
+    set({ analyticsViews: next });
+    try { await persist(ANALYTICS_KEY, next); } catch (err) { set({ analyticsViews: prev }); throw err; }
   },
 
   saveView: async (view) => {

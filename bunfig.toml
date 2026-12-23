@@ -1,0 +1,3 @@
+[test]
+# `server-only` is supplied by Next's bundler, not npm, so tests importing server modules need a stand-in.
+preload = ["./scripts/unit/setup.ts"]

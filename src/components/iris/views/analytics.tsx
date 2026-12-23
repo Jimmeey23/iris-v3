@@ -1,840 +1,445 @@
 "use client";
 
 import * as React from "react";
+import { AlertTriangle, Bookmark, CheckCircle2, Download, Eye, Info, Loader2, Printer, RefreshCw, Trash2, X } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { MultiSelect } from "@/components/iris/multi-select";
+import { BreakdownTable, Delta, DrillContext, DrillDialog, Empty, HeatGrid, Panel, RankBars, TimeChart, hours, num, percent, useDrill, type DrillReq } from "@/components/iris/analytics/parts";
+import { WorkloadHeatmap } from "@/components/iris/workload-heatmap";
+import { api } from "@/lib/iris/live-data";
 import { useAppStore } from "@/lib/iris/store";
-import { ALL_TICKETS } from "@/lib/iris/sample-tickets";
-import { STUDIOS, DEPARTMENTS, EMPLOYEES } from "@/lib/iris/types";
+import { useUserCollections } from "@/lib/iris/user-collections";
+import { CATEGORIES } from "@/lib/iris/iris-constants";
+import { DEPARTMENTS, EMPLOYEES, STUDIOS } from "@/lib/iris/types";
+import { absUrl } from "@/lib/iris/utils";
 import { cn } from "@/lib/utils";
-import {
-  TrendingUp,
-  TrendingDown,
-  Brain,
-  Sparkles,
-  Target,
-  Clock,
-  Users,
-  Building2,
-  Zap,
-  AlertTriangle,
-  Lightbulb,
-  Activity,
-  Gauge,
-  Layers,
-  Filter,
-  Download,
-  ArrowRight,
-  BarChart3,
-  PieChart as PieChartIcon,
-  LineChart as LineChartIcon,
-  Cpu,
-} from "lucide-react";
-import {
-  AreaChart,
-  Area,
-  BarChart,
-  Bar,
-  LineChart,
-  Line,
-  PieChart,
-  Pie,
-  Cell,
-  RadialBarChart,
-  RadialBar,
-  ScatterChart,
-  Scatter,
-  ComposedChart,
-  XAxis,
-  YAxis,
-  Tooltip as RTooltip,
-  ResponsiveContainer,
-  CartesianGrid,
-  Legend,
-  ZAxis,
-} from "recharts";
-import { Card, CardHeader, CardContent } from "./overview";
-import { WorkloadHeatmap } from "../workload-heatmap";
+import { PRESETS, istDay, monthLabel, presetRange, type CompareId, type PresetId } from "@/lib/analytics/period";
+import { NO_FILTERS, type AnalyticsResult, type Filters, type Metrics, type MonthRow, type Slice } from "@/lib/analytics/types";
 
-const CHART_COLORS = ["#8b5cf6", "#06b6d4", "#f59e0b", "#ec4899", "#10b981", "#6366f1", "#f43f5e", "#84cc16"];
+type State = { preset: PresetId; compare: CompareId; from: string; to: string; filters: Filters };
+const SOURCES = [["ai_assistant", "AI assistant"], ["form_intake", "Form"], ["email", "Email"], ["manual", "Manual"], ["webhook", "Integration"], ["voice", "Voice"], ["system", "Automatic"]] as const;
+const PARAM: Array<[keyof Filters, string]> = [["studios", "studio"], ["departments", "department"], ["priorities", "priority"], ["categories", "category"], ["sources", "source"], ["owners", "owner"]];
+
+function initial(): State {
+  const r = presetRange("last_month", Date.now());
+  return { preset: "last_month", compare: "previous", from: r.from, to: r.to, filters: NO_FILTERS };
+}
+function toQuery(s: State): string {
+  const p = new URLSearchParams({ preset: s.preset, compare: s.compare });
+  if (s.preset === "custom") { p.set("from", s.from); p.set("to", s.to); }
+  for (const [k, q] of PARAM) if (s.filters[k].length) p.set(q, s.filters[k].join("|"));
+  return p.toString();
+}
+function fromQuery(q: string): State {
+  const p = new URLSearchParams(q), base = initial();
+  const preset = PRESETS.some((x) => x.id === p.get("preset")) ? (p.get("preset") as PresetId) : base.preset;
+  const c = p.get("compare");
+  const filters = Object.fromEntries(PARAM.map(([k, n]) => [k, (p.get(n) ?? "").split("|").filter(Boolean)])) as Filters;
+  return { preset, compare: c === "last_year" || c === "none" ? c : "previous", from: p.get("from") ?? base.from, to: p.get("to") ?? base.to, filters };
+}
+
+const KPIS: Array<{ label: string; help: string; unit: "n" | "%" | "h"; better: "up" | "down" | "none"; get: (m: Metrics) => number | null; sub?: (m: Metrics) => string; slice: Slice; drill: string }> = [
+  { label: "Raised", help: "Every ticket created in the period.", unit: "n", better: "none", get: (m) => m.raised, sub: (m) => `${m.critical} critical`, slice: "raised", drill: "Tickets raised" },
+  { label: "Resolved", help: "Tickets resolved or closed in the period.", unit: "n", better: "up", get: (m) => m.resolved, slice: "resolved", drill: "Tickets resolved" },
+  { label: "Open at period end", help: "Tickets not resolved by the end of the period.", unit: "n", better: "down", get: (m) => m.open, sub: (m) => `${m.overdue} past SLA`, slice: "open", drill: "Open tickets" },
+  { label: "Resolved within SLA", help: "Of the tickets whose resolution was due in the period, the share resolved on time. Tickets still open count as late.", unit: "%", better: "up", get: (m) => m.slaPct, sub: (m) => `${m.slaMet} of ${m.slaDue} due`, slice: "sla_missed", drill: "Tickets that missed their SLA" },
+  { label: "First reply on time", help: "Of the first replies due in the period, the share sent on time.", unit: "%", better: "up", get: (m) => m.respPct, sub: (m) => `${m.respMet} of ${m.respDue} due`, slice: "resp_missed", drill: "Tickets with a late first reply" },
+  { label: "Median time to resolve", help: "Half of the tickets resolved in the period took less than this.", unit: "h", better: "down", get: (m) => m.medianH, sub: (m) => `Slowest 10% over ${hours(m.p90H)}`, slice: "resolved", drill: "Tickets resolved" },
+  { label: "Escalated", help: "Share of tickets raised in the period that were escalated.", unit: "%", better: "down", get: (m) => m.escalationPct, sub: (m) => `${m.escalated} tickets`, slice: "escalated", drill: "Escalated tickets" },
+  { label: "Reopened", help: "Tickets reopened in the period, as a share of those resolved.", unit: "%", better: "down", get: (m) => m.reopenPct, sub: (m) => `${m.reopened} tickets`, slice: "reopened", drill: "Reopened tickets" },
+];
+const show = (v: number | null, u: "n" | "%" | "h") => (v === null ? "-" : u === "%" ? percent(v) : u === "h" ? hours(v) : num(v));
 
 export function AnalyticsView() {
-  const { setCurrentView } = useAppStore();
-  const [dateRange, setDateRange] = React.useState("30d");
+  const [state, setState] = React.useState<State>(initial);
+  const [data, setData] = React.useState<(AnalyticsResult & { truncated?: boolean }) | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const [tab, setTab] = React.useState("summary");
+  const [drill, setDrill] = React.useState<DrillReq | null>(null);
+  const [reload, setReload] = React.useState(0);
+  const [settled, setSettled] = React.useState("");
+  const [exporting, setExporting] = React.useState(false);
+  const qs = toQuery(state);
+  const requestKey = `${qs}#${reload}`;
+  const loading = settled !== requestKey;
 
-  // Ticket volume by day
-  const volumeData = React.useMemo(() => {
-    const days = Array.from({ length: 30 }, (_, i) => i);
-    return days.map((i) => ({
-      day: `D${i + 1}`,
-      created: 8 + Math.floor(Math.random() * 12),
-      resolved: 6 + Math.floor(Math.random() * 11),
-      escalated: Math.floor(Math.random() * 3),
-    }));
-  }, []);
+  React.useEffect(() => {
+    let stale = false;
+    const t = window.setTimeout(() => {
+      api<AnalyticsResult>(`/api/analytics?${qs}`)
+        .then((d) => { if (!stale) { setData(d); setError(null); } })
+        .catch((e) => { if (!stale) setError(e instanceof Error ? e.message : "Couldn't load analytics"); })
+        .finally(() => { if (!stale) setSettled(requestKey); });
+    }, 200);
+    return () => { stale = true; window.clearTimeout(t); };
+  }, [qs, requestKey]);
 
-  // Resolution time trend
-  const resolutionTimeData = React.useMemo(() => {
-    const months = ["Jul", "Aug", "Sep", "Oct", "Nov"];
-    return months.map((m) => ({
-      month: m,
-      avg: 8 + Math.random() * 4,
-      target: 12,
-      p0: 2 + Math.random(),
-      p1: 6 + Math.random() * 2,
-      p2: 14 + Math.random() * 4,
-      p3: 24 + Math.random() * 6,
-    }));
-  }, []);
-
-  // Department performance matrix
-  const deptMatrix = React.useMemo(() => {
-    return DEPARTMENTS.map((d) => ({
-      name: d.name.split(" ")[0],
-      dept: d.name,
-      volume: ALL_TICKETS.filter((t) => t.departmentCode === d.code).length,
-      resolved: ALL_TICKETS.filter((t) => t.departmentCode === d.code && (t.status === "resolved" || t.status === "closed")).length,
-      avgResolution: 4 + Math.random() * 16,
-      slaCompliance: 75 + Math.random() * 22,
-    }));
-  }, []);
-
-  // Employee performance
-  const employeeData = React.useMemo(() => {
-    return EMPLOYEES.slice(0, 10).map((e) => ({
-      name: e.name.split(" ")[0],
-      fullName: e.name,
-      resolved: Math.floor(Math.random() * 25) + 5,
-      avgTime: 4 + Math.random() * 12,
-      slaScore: 78 + Math.random() * 20,
-    })).sort((a, b) => b.resolved - a.resolved);
-  }, []);
-
-  // Recurring issues
-  const recurringIssues = [
-    { category: "HVAC Issues", count: 12, trend: "+3", severity: "high" },
-    { category: "Membership Freezes", count: 8, trend: "+1", severity: "medium" },
-    { category: "Payment Sync", count: 7, trend: "+2", severity: "high" },
-    { category: "Sound System", count: 5, trend: "-1", severity: "low" },
-    { category: "Booking Errors", count: 4, trend: "+1", severity: "medium" },
-  ];
-
-  // SLA distribution
-  const slaDistribution = [
-    { name: "On Track", value: 78, color: "#10b981" },
-    { name: "At Risk", value: 14, color: "#f59e0b" },
-    { name: "Breached", value: 6, color: "#f43f5e" },
-    { name: "Paused", value: 2, color: "#94a3b8" },
-  ];
-
-  // Source distribution
-  const sourceData = [
-    { name: "AI Assistant", value: 68, color: "#8b5cf6" },
-    { name: "Manual", value: 18, color: "#06b6d4" },
-    { name: "Email", value: 9, color: "#f59e0b" },
-    { name: "WhatsApp", value: 5, color: "#10b981" },
-  ];
-
-  // Resolution efficiency scatter
-  const scatterData = ALL_TICKETS.map((t) => ({
-    x: Math.random() * 24,
-    y: Math.random() * 100,
-    z: Math.random() * 100,
-    priority: t.priority,
-  }));
+  const setFilter = (k: keyof Filters, v: string[]) => setState((s) => ({ ...s, filters: { ...s.filters, [k]: v } }));
+  const filterCount = Object.values(state.filters).flat().length;
+  const exportExcel = async () => {
+    setExporting(true);
+    try {
+      const res = await fetch(absUrl(`/api/analytics/export?format=xlsx&${qs}`));
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Couldn't build the file");
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "ticket-performance.xlsx";
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 5_000);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Couldn't build the file");
+    } finally {
+      setExporting(false);
+    }
+  };
 
   return (
-    <div className="p-6 max-w-[1600px] mx-auto space-y-6">
-      {/* Header */}
-      <div className="flex items-end justify-between flex-wrap gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-[11px] font-medium text-muted-foreground mb-1">
-            <Activity className="w-3 h-3 text-violet-500" />
-            Advanced Analytics
+    <DrillContext.Provider value={setDrill}>
+      <div className="viz p-4 sm:p-6 max-w-[1500px] mx-auto space-y-4">
+        <div className="flex items-end justify-between flex-wrap gap-3">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight">Ticket analytics</h1>
+            <p className="text-[13px] text-muted-foreground mt-0.5">
+              {data ? <>{data.rangeLabel}{data.compareLabel && <>, compared with {data.compareLabel}</>}. Covers the tickets you have access to.</> : "Covers the tickets you have access to."}
+            </p>
           </div>
-          <h1 className="text-2xl font-semibold tracking-tight">Operations Intelligence</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            Deep analytics, insights & AI-driven recommendations across all Physique 57 India studios.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="flex items-center bg-muted/60 rounded-md p-0.5">
-            {["7d", "30d", "90d", "1y"].map((r) => (
-              <button
-                key={r}
-                onClick={() => setDateRange(r)}
-                className={cn(
-                  "px-2.5 py-1 text-[11px] font-medium rounded transition-colors",
-                  dateRange === r ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                {r}
-              </button>
-            ))}
+          <div className="flex items-center gap-2 flex-wrap">
+            <SavedViews query={qs} onOpen={(q) => setState(fromQuery(q))} />
+            <Button variant="outline" size="sm" className="h-8 text-[12px]" onClick={() => window.open(absUrl(`/api/analytics/export?format=print&${qs}`), "_blank", "noopener")}><Printer className="w-3.5 h-3.5 mr-1.5" />Report / PDF</Button>
+            <Button size="sm" className="h-8 text-[12px]" onClick={exportExcel} disabled={exporting || !data}>{exporting ? <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> : <Download className="w-3.5 h-3.5 mr-1.5" />}Excel</Button>
           </div>
-          <button className="flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-border text-[12px] font-medium hover:bg-muted/40 transition-colors">
-            <Download className="w-3 h-3" />
-            Export
-          </button>
         </div>
-      </div>
 
-      {/* KPI Row */}
-      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3">
-        <KPICard label="Total Volume" value="247" trend="+8%" trendUp icon={Layers} color="violet" />
-        <KPICard label="Avg Resolution" value="11.4h" trend="-12%" trendUp icon={Clock} color="emerald" />
-        <KPICard label="SLA Compliance" value="87.5%" trend="+3%" trendUp icon={Gauge} color="sky" />
-        <KPICard label="AI Auto-Resolve" value="34%" trend="+9%" trendUp icon={Sparkles} color="amber" />
-        <KPICard label="Reopened" value="4.2%" trend="-1%" trendUp icon={Activity} color="rose" />
-        <KPICard label="Active Users" value="42" trend="+5" trendUp icon={Users} color="indigo" />
-      </div>
+        <div className="iris-card p-3 space-y-2.5">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Select value={state.preset} onValueChange={(v) => setState((s) => { const preset = v as PresetId; const r = presetRange(preset === "custom" ? s.preset : preset, Date.now(), { from: s.from, to: s.to }); return { ...s, preset, from: r.from, to: r.to }; })}>
+              <SelectTrigger className="h-8 w-[230px] text-[12px]" aria-label="Period"><SelectValue /></SelectTrigger>
+              <SelectContent>{PRESETS.map((p) => <SelectItem key={p.id} value={p.id}>{p.label}</SelectItem>)}</SelectContent>
+            </Select>
+            {state.preset === "custom" && (
+              <>
+                <Input type="date" aria-label="From" value={state.from} max={state.to} onChange={(e) => e.target.value && setState((s) => ({ ...s, from: e.target.value }))} className="h-8 w-[145px] text-[12px]" />
+                <span className="text-[12px] text-muted-foreground">to</span>
+                <Input type="date" aria-label="To" value={state.to} min={state.from} max={istDay(Date.now())} onChange={(e) => e.target.value && setState((s) => ({ ...s, to: e.target.value }))} className="h-8 w-[145px] text-[12px]" />
+              </>
+            )}
+            <Select value={state.compare} onValueChange={(v) => setState((s) => ({ ...s, compare: v as CompareId }))}>
+              <SelectTrigger className="h-8 w-[220px] text-[12px]" aria-label="Compare with"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="previous">Compare: period before</SelectItem>
+                <SelectItem value="last_year">Compare: same dates last year</SelectItem>
+                <SelectItem value="none">No comparison</SelectItem>
+              </SelectContent>
+            </Select>
+            <Button variant="ghost" size="sm" className="h-8 text-[12px]" onClick={() => setReload((n) => n + 1)} disabled={loading}><RefreshCw className={cn("w-3.5 h-3.5 mr-1.5", loading && "animate-spin")} />Refresh</Button>
+            {filterCount > 0 && <Button variant="ghost" size="sm" className="h-8 text-[12px]" onClick={() => setState((s) => ({ ...s, filters: NO_FILTERS }))}><X className="w-3.5 h-3.5 mr-1" />Clear {filterCount} filter{filterCount === 1 ? "" : "s"}</Button>}
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2">
+            <MultiSelect value={state.filters.studios} onChange={(v) => setFilter("studios", v)} options={STUDIOS.map((s) => ({ value: s.code, label: s.name.split(",")[0] }))} placeholder="All studios" />
+            <MultiSelect value={state.filters.departments} onChange={(v) => setFilter("departments", v)} options={DEPARTMENTS.map((d) => ({ value: d.code, label: d.name }))} placeholder="All departments" />
+            <MultiSelect value={state.filters.categories} onChange={(v) => setFilter("categories", v)} options={CATEGORIES.map((c) => ({ value: c, label: c }))} placeholder="All categories" />
+            <MultiSelect value={state.filters.priorities} onChange={(v) => setFilter("priorities", v)} options={["P0", "P1", "P2", "P3"].map((p) => ({ value: p, label: p }))} placeholder="All priorities" />
+            <MultiSelect value={state.filters.owners} onChange={(v) => setFilter("owners", v)} options={EMPLOYEES.map((e) => ({ value: e.id, label: e.name }))} placeholder="All owners" />
+            <MultiSelect value={state.filters.sources} onChange={(v) => setFilter("sources", v)} options={SOURCES.map(([value, label]) => ({ value, label }))} placeholder="All sources" />
+          </div>
+        </div>
 
-      {/* Main analytics */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* Ticket Volume Trend */}
-        <Card className="lg:col-span-2">
-          <CardHeader
-            title="Ticket Volume Trends"
-            subtitle="Created vs Resolved vs Escalated (last 30 days)"
-            icon={LineChartIcon}
-            action={
-              <div className="flex items-center gap-3 text-[10px]">
-                <div className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-violet-500" />Created</div>
-                <div className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-emerald-500" />Resolved</div>
-                <div className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-rose-500" />Escalated</div>
-              </div>
-            }
-          />
-          <CardContent>
-            <ResponsiveContainer width="100%" height={260}>
-              <ComposedChart data={volumeData}>
-                <defs>
-                  <linearGradient id="grad-v" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#8b5cf6" stopOpacity={0.3} />
-                    <stop offset="100%" stopColor="#8b5cf6" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="currentColor" strokeOpacity={0.1} vertical={false} />
-                <XAxis dataKey="day" tick={{ fontSize: 10, fill: "currentColor", opacity: 0.5 }} axisLine={false} tickLine={false} interval={4} />
-                <YAxis tick={{ fontSize: 10, fill: "currentColor", opacity: 0.5 }} axisLine={false} tickLine={false} />
-                <RTooltip
-                  contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 8, fontSize: 12 }}
-                />
-                <Area type="monotone" dataKey="created" name="Created" stroke="#8b5cf6" strokeWidth={2} fill="url(#grad-v)" />
-                <Line type="monotone" dataKey="resolved" name="Resolved" stroke="#10b981" strokeWidth={2} dot={false} />
-                <Line type="monotone" dataKey="escalated" name="Escalated" stroke="#f43f5e" strokeWidth={2} dot={false} />
-              </ComposedChart>
-            </ResponsiveContainer>
-          </CardContent>
-        </Card>
-
-        {/* SLA Distribution */}
-        <Card>
-          <CardHeader title="SLA Distribution" subtitle="Current status across all tickets" icon={Gauge} />
-          <CardContent>
-            <ResponsiveContainer width="100%" height={180}>
-              <RadialBarChart innerRadius="35%" outerRadius="100%" data={slaDistribution} startAngle={90} endAngle={-270}>
-                <RadialBar background dataKey="value" cornerRadius={6}>
-                  {slaDistribution.map((entry, idx) => (
-                    <Cell key={idx} fill={entry.color} />
-                  ))}
-                </RadialBar>
-                <RTooltip contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 8, fontSize: 12 }} />
-              </RadialBarChart>
-            </ResponsiveContainer>
-            <div className="grid grid-cols-2 gap-1.5 mt-2">
-              {slaDistribution.map((s) => (
-                <div key={s.name} className="flex items-center gap-1.5 text-[11px]">
-                  <div className="w-2 h-2 rounded-full" style={{ background: s.color }} />
-                  <span className="text-muted-foreground flex-1">{s.name}</span>
-                  <span className="font-semibold tabular-nums">{s.value}%</span>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Resolution Time by Priority */}
-        <Card>
-          <CardHeader title="Resolution Time by Priority" subtitle="Average hours per priority level" icon={Clock} />
-          <CardContent>
-            <ResponsiveContainer width="100%" height={200}>
-              <BarChart data={resolutionTimeData} layout="vertical" margin={{ left: 0, right: 20 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="currentColor" strokeOpacity={0.1} horizontal={false} />
-                <XAxis type="number" tick={{ fontSize: 10, fill: "currentColor", opacity: 0.5 }} axisLine={false} tickLine={false} />
-                <YAxis dataKey="month" type="category" tick={{ fontSize: 10, fill: "currentColor", opacity: 0.5 }} axisLine={false} tickLine={false} width={30} />
-                <RTooltip contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 8, fontSize: 12 }} cursor={{ fill: "currentColor", fillOpacity: 0.05 }} />
-                <Bar dataKey="p0" name="P0" stackId="a" fill="#f43f5e" />
-                <Bar dataKey="p1" name="P1" stackId="a" fill="#f59e0b" />
-                <Bar dataKey="p2" name="P2" stackId="a" fill="#06b6d4" />
-                <Bar dataKey="p3" name="P3" stackId="a" fill="#10b981" radius={[0, 4, 4, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </CardContent>
-        </Card>
-
-        {/* Department Performance Matrix */}
-        <Card className="lg:col-span-2">
-          <CardHeader title="Department Performance Matrix" subtitle="Volume, resolution, and SLA compliance" icon={Building2} />
-          <CardContent>
+        {error && (
+          <div role="alert" className="iris-card p-4 flex items-center gap-3 text-[13px]">
+            <AlertTriangle className="w-4 h-4 shrink-0" style={{ color: "var(--v-bad)" }} />{error}
+            <Button size="sm" variant="outline" className="ml-auto h-8" onClick={() => setReload((n) => n + 1)}>Try again</Button>
+          </div>
+        )}
+        {!data && loading && <div className="py-24 flex items-center justify-center gap-2 text-[13px] text-muted-foreground"><Loader2 className="w-4 h-4 animate-spin" />Loading analytics</div>}
+        {data && (
+          <Tabs value={tab} onValueChange={setTab} className={cn("transition-opacity", loading && "opacity-60")}>
             <div className="overflow-x-auto iris-scrollbar">
-              <table className="w-full text-[11px]">
-                <thead>
-                  <tr className="border-b border-border">
-                    <th className="text-left py-2 px-2 font-semibold text-muted-foreground">Department</th>
-                    <th className="text-right py-2 px-2 font-semibold text-muted-foreground">Volume</th>
-                    <th className="text-right py-2 px-2 font-semibold text-muted-foreground">Resolved</th>
-                    <th className="text-right py-2 px-2 font-semibold text-muted-foreground">Avg Hours</th>
-                    <th className="text-left py-2 px-2 font-semibold text-muted-foreground w-32">SLA %</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {deptMatrix.map((d) => {
-                    const slaColor = d.slaCompliance > 90 ? "text-emerald-500" : d.slaCompliance > 80 ? "text-amber-500" : "text-rose-500";
-                    return (
-                      <tr key={d.dept} className="hover:bg-muted/30 transition-colors">
-                        <td className="py-2 px-2 font-medium">{d.dept}</td>
-                        <td className="py-2 px-2 text-right tabular-nums">{d.volume}</td>
-                        <td className="py-2 px-2 text-right tabular-nums text-emerald-600 dark:text-emerald-400">{d.resolved}</td>
-                        <td className="py-2 px-2 text-right tabular-nums">{d.avgResolution.toFixed(1)}h</td>
-                        <td className="py-2 px-2">
-                          <div className="flex items-center gap-2">
-                            <div className="flex-1 h-1.5 rounded-full bg-muted overflow-hidden">
-                              <div
-                                className={cn(
-                                  "h-full rounded-full transition-all",
-                                  d.slaCompliance > 90 ? "bg-emerald-500" : d.slaCompliance > 80 ? "bg-amber-500" : "bg-rose-500"
-                                )}
-                                style={{ width: `${d.slaCompliance}%` }}
-                              />
-                            </div>
-                            <span className={cn("text-[10px] font-semibold tabular-nums", slaColor)}>{d.slaCompliance.toFixed(0)}%</span>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+              <TabsList className="h-9">
+                {[["summary", "Summary"], ["service", "Service levels"], ["backlog", "Backlog"], ["studios", "Studios and departments"], ["people", "People"], ["issues", "Issues"], ["months", "Month by month"], ["quality", "Data quality"]].map(([v, l]) => (
+                  <TabsTrigger key={v} value={v} className="text-[12px]">{l}</TabsTrigger>
+                ))}
+              </TabsList>
             </div>
-          </CardContent>
-        </Card>
-
-        {/* Source Distribution */}
-        <Card>
-          <CardHeader title="Ticket Sources" subtitle="How tickets enter the system" icon={PieChartIcon} />
-          <CardContent>
-            <ResponsiveContainer width="100%" height={180}>
-              <PieChart>
-                <Pie data={sourceData} innerRadius={45} outerRadius={75} paddingAngle={2} dataKey="value">
-                  {sourceData.map((entry, idx) => (
-                    <Cell key={idx} fill={entry.color} stroke="none" />
-                  ))}
-                </Pie>
-                <RTooltip contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 8, fontSize: 12 }} />
-              </PieChart>
-            </ResponsiveContainer>
-            <div className="space-y-1.5 mt-2">
-              {sourceData.map((s) => (
-                <div key={s.name} className="flex items-center gap-2 text-[11px]">
-                  <div className="w-2 h-2 rounded-full" style={{ background: s.color }} />
-                  <span className="text-muted-foreground flex-1">{s.name}</span>
-                  <span className="font-semibold tabular-nums">{s.value}%</span>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Top Performers */}
-        <Card>
-          <CardHeader title="Top Performers" subtitle="By resolution volume" icon={Users} />
-          <CardContent>
-            <div className="space-y-2">
-              {employeeData.slice(0, 6).map((e, i) => (
-                <div key={e.fullName} className="flex items-center gap-3">
-                  <div className={cn(
-                    "w-6 h-6 rounded-md flex items-center justify-center text-[10px] font-bold",
-                    i === 0 ? "bg-amber-500/15 text-amber-600" :
-                    i === 1 ? "bg-slate-400/15 text-slate-500" :
-                    i === 2 ? "bg-orange-700/15 text-orange-700" :
-                    "bg-muted text-muted-foreground"
-                  )}>
-                    {i + 1}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="text-[12px] font-medium truncate">{e.fullName}</div>
-                    <div className="text-[10px] text-muted-foreground">{e.resolved} resolved · {e.avgTime.toFixed(1)}h avg</div>
-                  </div>
-                  <div className="text-[11px] font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
-                    {e.slaScore.toFixed(0)}%
-                  </div>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Recurring Issues */}
-        <Card className="lg:col-span-2">
-          <CardHeader title="Recurring Issue Patterns" subtitle="Issues appearing multiple times" icon={AlertTriangle} />
-          <CardContent>
-            <div className="space-y-3">
-              {recurringIssues.map((issue) => (
-                <div key={issue.category} className="flex items-center gap-3 p-2.5 rounded-lg border border-border hover:bg-muted/30 transition-colors">
-                  <div className={cn(
-                    "w-2 h-10 rounded-full",
-                    issue.severity === "high" ? "bg-rose-500" : issue.severity === "medium" ? "bg-amber-500" : "bg-sky-500"
-                  )} />
-                  <div className="flex-1">
-                    <div className="text-[13px] font-medium">{issue.category}</div>
-                    <div className="text-[10px] text-muted-foreground">{issue.count} occurrences in last 30 days</div>
-                  </div>
-                  <div className={cn(
-                    "flex items-center gap-1 text-[11px] font-semibold px-2 py-1 rounded-md",
-                    issue.trend.startsWith("+") ? "text-rose-600 bg-rose-500/10" : "text-emerald-600 bg-emerald-500/10"
-                  )}>
-                    {issue.trend.startsWith("+") ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
-                    {issue.trend}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Resolution Efficiency Scatter */}
-        <Card>
-          <CardHeader title="Resolution Efficiency" subtitle="Time vs Volume distribution" icon={BarChart3} />
-          <CardContent>
-            <ResponsiveContainer width="100%" height={220}>
-              <ScatterChart margin={{ top: 10, right: 10, bottom: 10, left: -20 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="currentColor" strokeOpacity={0.1} />
-                <XAxis dataKey="x" name="Hours" tick={{ fontSize: 10, fill: "currentColor", opacity: 0.5 }} axisLine={false} tickLine={false} />
-                <YAxis dataKey="y" name="Count" tick={{ fontSize: 10, fill: "currentColor", opacity: 0.5 }} axisLine={false} tickLine={false} />
-                <ZAxis dataKey="z" range={[30, 200]} />
-                <RTooltip contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 8, fontSize: 12 }} cursor={{ strokeDasharray: "3 3" }} />
-                <Scatter data={scatterData} fill="#8b5cf6" fillOpacity={0.5} />
-              </ScatterChart>
-            </ResponsiveContainer>
-          </CardContent>
-        </Card>
+            <TabsContent value="summary"><Summary d={data} onTab={setTab} /></TabsContent>
+            <TabsContent value="service"><Service d={data} /></TabsContent>
+            <TabsContent value="backlog"><Backlog d={data} /></TabsContent>
+            <TabsContent value="studios"><Studios d={data} /></TabsContent>
+            <TabsContent value="people"><People d={data} /></TabsContent>
+            <TabsContent value="issues"><Issues d={data} /></TabsContent>
+            <TabsContent value="months"><Months d={data} /></TabsContent>
+            <TabsContent value="quality"><Quality d={data} /></TabsContent>
+          </Tabs>
+        )}
+        {data && (
+          <p className="text-[11px] text-muted-foreground">
+            Updated {new Date(data.generatedAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" })}. Dates are in studio time (IST); weeks run Wednesday to Tuesday.
+            {data.excluded.infoOnly + data.excluded.legacy > 0 && ` ${num(data.excluded.infoOnly)} information-only and ${num(data.excluded.legacy)} imported tickets count as raised but not in performance figures.`}
+            {data.truncated && " Only the newest 100,000 tickets were read."}
+          </p>
+        )}
+        <DrillDialog req={drill} qs={qs} onClose={() => setDrill(null)} />
       </div>
+    </DrillContext.Provider>
+  );
+}
 
-      {/* === FEATURE: Workload Heatmap - team capacity visualization === */}
-      <WorkloadHeatmap />
+type P = { d: AnalyticsResult };
+const FINDING = { act: { icon: AlertTriangle, color: "var(--v-bad)", label: "Needs action" }, watch: { icon: Eye, color: "var(--v-warn)", label: "Watch" }, good: { icon: CheckCircle2, color: "var(--v-good)", label: "Good" } } as const;
 
-      {/* AI Insights */}
-      <Card className="iris-ai-border">
-        <CardHeader
-          title="AI-Powered Insights & Recommendations"
-          subtitle="Generated by IRIS Intelligence Agent · 4 insights"
-          icon={Brain}
-          action={<Sparkles className="w-4 h-4 text-violet-500" />}
-        />
-        <CardContent>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <InsightCard
-              type="pattern"
-              title="Kwality House HVAC Pattern"
-              description="AC issues at Kwality House have increased 40% month-over-month. Pattern suggests aging equipment. Recommend preventive maintenance contract review."
-              confidence={94}
-              impact="High"
-              action="Schedule maintenance review"
-            />
-            <InsightCard
-              type="bottleneck"
-              title="Payment Resolution Bottleneck"
-              description="Payment-related tickets average 28% over SLA target. Root cause: manual verification step. Recommend automating bank statement verification."
-              confidence={89}
-              impact="Medium"
-              action="Review automation options"
-            />
-            <InsightCard
-              type="recommendation"
-              title="Workload Rebalancing Required"
-              description="Facilities team carries 67% higher workload than average. Cross-training Front Desk staff on basic maintenance could reduce load by ~20%."
-              confidence={91}
-              impact="Medium"
-              action="Plan cross-training"
-            />
-            <InsightCard
-              type="pattern"
-              title="Bengaluru Check-in Pattern"
-              description="Kenkere House has 3x higher Momence check-in errors than other studios. Possible staff training gap. Recommend refresher session."
-              confidence={86}
-              impact="Medium"
-              action="Schedule training"
-            />
-          </div>
-        </CardContent>
-      </Card>
+function VolumeChart({ d }: P) {
+  const drill = useDrill();
+  return (
+    <TimeChart kind="bar" data={d.trend} series={[{ key: "raised", name: "Raised", color: "var(--v1)" }, { key: "resolved", name: "Resolved", color: "var(--v2)" }]}
+      onPick={(p) => drill({ title: `Raised, ${p.label}`, slice: "raised", on: { from: String(p.from), to: String(p.to) } })} />
+  );
+}
 
-      {/* Detailed Insights Footer */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="iris-card p-4">
-          <div className="flex items-center gap-2 mb-2">
-            <Lightbulb className="w-4 h-4 text-amber-500" />
-            <div className="text-[13px] font-semibold">Process Recommendation</div>
-          </div>
-          <p className="text-[12px] text-muted-foreground leading-relaxed mb-2">
-            Implement pre-class AC check protocol during summer months. Could prevent ~60% of critical HVAC tickets.
-          </p>
-          <div className="text-[10px] text-violet-600 dark:text-violet-400 font-medium flex items-center gap-1 cursor-pointer">
-            View full recommendation <ArrowRight className="w-2.5 h-2.5" />
-          </div>
-        </div>
-
-        <div className="iris-card p-4">
-          <div className="flex items-center gap-2 mb-2">
-            <Zap className="w-4 h-4 text-violet-500" />
-            <div className="text-[13px] font-semibold">Automation Opportunity</div>
-          </div>
-          <p className="text-[12px] text-muted-foreground leading-relaxed mb-2">
-            34% of membership freeze requests could be auto-processed with rule-based approval (saving ~12 hours/week).
-          </p>
-          <div className="text-[10px] text-violet-600 dark:text-violet-400 font-medium flex items-center gap-1 cursor-pointer">
-            Explore automation <ArrowRight className="w-2.5 h-2.5" />
-          </div>
-        </div>
-
-        <div className="iris-card p-4">
-          <div className="flex items-center gap-2 mb-2">
-            <Target className="w-4 h-4 text-emerald-500" />
-            <div className="text-[13px] font-semibold">SLA Improvement</div>
-          </div>
-          <p className="text-[12px] text-muted-foreground leading-relaxed mb-2">
-            Adjusting P2 SLA target from 48h to 36h is achievable based on current resolution trends. Could improve client satisfaction.
-          </p>
-          <div className="text-[10px] text-violet-600 dark:text-violet-400 font-medium flex items-center gap-1 cursor-pointer">
-            Review SLA settings <ArrowRight className="w-2.5 h-2.5" />
-          </div>
-        </div>
-      </div>
-
-      {/* Advanced AI Features */}
-      <Card className="iris-ai-border">
-        <CardHeader
-          title="Advanced AI Pattern Detection & Predictive Analytics"
-          subtitle="Smart features powered by IRIS Intelligence Engine"
-          icon={Sparkles}
-          action={<Brain className="w-4 h-4 text-violet-500" />}
-        />
-        <CardContent>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {/* Pattern Detection */}
-            <AdvancedAICard
-              title="Pattern Detection"
-              icon={Activity}
-              color="violet"
-              metrics={[
-                { label: "Patterns detected", value: "12", trend: "+3" },
-                { label: "Confidence avg", value: "89%", trend: "+2%" },
-              ]}
-              items={[
-                "HVAC failures cluster on Mondays at Kwality House",
-                "Payment sync errors spike after weekend batching",
-                "Membership freeze requests increase month-end",
-                "Sound system issues correlate with high humidity",
-              ]}
-            />
-
-            {/* Predictive Analytics */}
-            <AdvancedAICard
-              title="Predictive Analytics"
-              icon={TrendingUp}
-              color="emerald"
-              metrics={[
-                { label: "Predictions made", value: "47", trend: "+12" },
-                { label: "Accuracy", value: "91%", trend: "+4%" },
-              ]}
-              items={[
-                "Predicted 3 HVAC failures next week - preventive action recommended",
-                "Q4 ticket volume forecast: +15% (seasonal pattern)",
-                "Bengaluru studio likely to need additional front desk support",
-                "Payment issue resolution time trending down - automation working",
-              ]}
-            />
-
-            {/* Smart Auto-Suggestions */}
-            <AdvancedAICard
-              title="Smart Auto-Suggestions"
-              icon={Lightbulb}
-              color="amber"
-              metrics={[
-                { label: "Suggestions active", value: "8", trend: "+2" },
-                { label: "Acceptance rate", value: "73%", trend: "+8%" },
-              ]}
-              items={[
-                "Auto-tag new tickets with 94% accuracy",
-                "Suggest assignee based on historical resolution success",
-                "Recommend priority based on impact analysis",
-                "Pre-fill ticket fields from similar past issues",
-              ]}
-            />
-
-            {/* Anomaly Detection */}
-            <AdvancedAICard
-              title="Anomaly Detection"
-              icon={AlertTriangle}
-              color="rose"
-              metrics={[
-                { label: "Anomalies flagged", value: "3", trend: "-" },
-                { label: "False positive rate", value: "4%", trend: "-1%" },
-              ]}
-              items={[
-                "Unusual spike in P0 tickets at Supreme HQ (last 24h)",
-                "Resolution time anomaly detected for IT department",
-                "Reopened ticket rate above baseline for membership issues",
-              ]}
-            />
-
-            {/* Sentiment Analysis */}
-            <AdvancedAICard
-              title="Client Sentiment Analysis"
-              icon={Brain}
-              color="sky"
-              metrics={[
-                { label: "Tickets analyzed", value: "156", trend: "+23" },
-                { label: "Negative sentiment", value: "12%", trend: "-3%" },
-              ]}
-              items={[
-                "Client frustration detected in 4 tickets - priority follow-up recommended",
-                "Positive feedback trend on resolution speed (+18%)",
-                "Complaint language severity decreasing month-over-month",
-              ]}
-            />
-
-            {/* Smart Routing Optimization */}
-            <AdvancedAICard
-              title="Smart Routing Optimization"
-              icon={Zap}
-              color="indigo"
-              metrics={[
-                { label: "Routing accuracy", value: "96%", trend: "+2%" },
-                { label: "Avg assign time", value: "0.3s", trend: "-0.1s" },
-              ]}
-              items={[
-                "ML model retrained on 2,847 historical tickets",
-                "Workload balancing active across all departments",
-                "Escalation prediction prevents 89% of SLA breaches",
-                "Cross-studio routing optimized for Bengaluru/Mumbai split",
-              ]}
-            />
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* AI Decision Log */}
-      <Card>
-        <CardHeader
-          title="AI Decision Log"
-          subtitle="Recent automated decisions made by IRIS agents"
-          icon={Cpu}
-        />
-        <CardContent>
-          <div className="space-y-2 max-h-[300px] overflow-y-auto iris-scrollbar">
-            {[
-              { time: "2m ago", agent: "Routing Agent", decision: "Auto-assigned IRIS-2026-0143 to Devraj Singh (96% match)", confidence: 96, status: "applied" },
-              { time: "8m ago", agent: "Pattern Detection", decision: "Flagged anomalous P0 spike at Supreme HQ", confidence: 87, status: "alert" },
-              { time: "15m ago", agent: "SLA Agent", decision: "Auto-escalated IRIS-2026-0138 to Operations Manager (breach risk)", confidence: 100, status: "applied" },
-              { time: "23m ago", agent: "Quality Agent", decision: "Verified Momence credit adjustment for MM-88214", confidence: 98, status: "verified" },
-              { time: "1h ago", agent: "Predictive", decision: "Forecasted 3 HVAC failures next week - preventive ticket suggested", confidence: 84, status: "suggested" },
-              { time: "2h ago", agent: "Sentiment", decision: "Detected negative sentiment in client complaint - priority flagged", confidence: 79, status: "flagged" },
-              { time: "3h ago", agent: "Classification", decision: "Reclassified IRIS-2026-0135 from IT to Membership (higher confidence)", confidence: 92, status: "applied" },
-            ].map((log, i) => (
-              <div key={i} className="flex items-center gap-3 p-2.5 rounded-md border border-border hover:bg-muted/30 transition-colors">
-                <div className="text-[9px] text-muted-foreground tabular-nums shrink-0 w-12">{log.time}</div>
-                <div className={cn(
-                  "px-1.5 py-0.5 rounded text-[9px] font-semibold shrink-0",
-                  log.agent === "Routing Agent" ? "bg-emerald-500/10 text-emerald-600" :
-                  log.agent === "Pattern Detection" ? "bg-rose-500/10 text-rose-600" :
-                  log.agent === "SLA Agent" ? "bg-amber-500/10 text-amber-600" :
-                  log.agent === "Quality Agent" ? "bg-indigo-500/10 text-indigo-600" :
-                  log.agent === "Predictive" ? "bg-violet-500/10 text-violet-600" :
-                  log.agent === "Sentiment" ? "bg-sky-500/10 text-sky-600" :
-                  "bg-muted text-muted-foreground"
-                )}>
-                  {log.agent}
-                </div>
-                <div className="flex-1 min-w-0 text-[11px] truncate">{log.decision}</div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <div className="w-12 h-1 rounded-full bg-muted overflow-hidden">
-                    <div className="h-full bg-gradient-to-r from-violet-500 to-indigo-500 rounded-full" style={{ width: `${log.confidence}%` }} />
-                  </div>
-                  <span className="text-[9px] font-semibold tabular-nums text-muted-foreground w-6">{log.confidence}%</span>
-                </div>
-                <span className={cn(
-                  "text-[9px] font-semibold px-1.5 py-0.5 rounded shrink-0 capitalize",
-                  log.status === "applied" ? "bg-emerald-500/10 text-emerald-600" :
-                  log.status === "alert" ? "bg-rose-500/10 text-rose-600" :
-                  log.status === "verified" ? "bg-indigo-500/10 text-indigo-600" :
-                  log.status === "suggested" ? "bg-violet-500/10 text-violet-600" :
-                  "bg-amber-500/10 text-amber-600"
-                )}>
-                  {log.status}
-                </span>
+function Summary({ d, onTab }: P & { onTab: (t: string) => void }) {
+  const drill = useDrill();
+  const { cur, prev } = d.total;
+  if (!cur.raised && !cur.resolved && !cur.open) return <Panel title="No tickets in this period"><Empty>Try a longer period or clear the filters.</Empty></Panel>;
+  return (
+    <div className="space-y-4 mt-3">
+      <div className="iris-card grid grid-cols-2 md:grid-cols-4 overflow-hidden">
+        {KPIS.map((k) => {
+          const v = k.get(cur);
+          return (
+            <button key={k.label} type="button" title={k.help} onClick={() => drill({ title: k.drill, slice: k.slice })} className="text-left p-4 border-b border-r border-border -mb-px -mr-px hover:bg-muted/30 focus-visible:outline-2 focus-visible:outline-primary -outline-offset-2">
+              <div className="text-[12px] text-muted-foreground flex items-center gap-1">{k.label}<Info className="w-3 h-3 opacity-50" aria-hidden /></div>
+              <div className="text-[26px] leading-tight font-semibold mt-1">{show(v, k.unit)}</div>
+              <div className="flex items-center gap-2 mt-1 flex-wrap">
+                {prev && <Delta cur={v} prev={k.get(prev)} unit={k.unit} better={k.better} />}
+                {k.sub && <span className="text-[11px] text-muted-foreground tabular-nums">{k.sub(cur)}</span>}
               </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
+            </button>
+          );
+        })}
+      </div>
+      <div className="grid lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-4">
+        <Panel title={`Raised and resolved by ${d.bucket}`} note="Click a column to see its tickets."><VolumeChart d={d} /></Panel>
+        <Panel title="What stands out" note="Worked out from the figures on this page.">
+          {!d.findings.length ? <Empty>No unusual movement in this period.</Empty> : (
+            <ul className="divide-y divide-border/60">
+              {d.findings.map((f, i) => {
+                const t = FINDING[f.tone];
+                return (
+                  <li key={i}>
+                    <button type="button" onClick={() => drill({ title: f.title, slice: f.slice, where: f.dim && f.value ? { [f.dim]: f.value, ...(f.studio && { studio: f.studio }) } : undefined })} className="w-full text-left flex gap-2.5 py-2.5 hover:bg-muted/30 rounded">
+                      <t.icon className="w-4 h-4 mt-0.5 shrink-0" style={{ color: t.color }} aria-label={t.label} />
+                      <span><span className="block text-[13px] font-medium leading-snug">{f.title}</span><span className="block text-[12px] text-muted-foreground mt-0.5">{f.detail}</span></span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Panel>
+      </div>
+      <Panel title="Studios" note="Figures in brackets are the comparison period. Click any figure to see its tickets." action={<button type="button" onClick={() => onTab("studios")} className="text-[12px] text-primary hover:underline shrink-0">More detail</button>}>
+        <BreakdownTable rows={d.by.studio} dim="studio" dimLabel="Studio" />
+      </Panel>
     </div>
   );
 }
 
-function KPICard({
-  label,
-  value,
-  trend,
-  trendUp,
-  icon: Icon,
-  color,
-}: {
-  label: string;
-  value: string;
-  trend: string;
-  trendUp?: boolean;
-  icon: React.ComponentType<{ className?: string }>;
-  color: "violet" | "emerald" | "sky" | "amber" | "rose" | "indigo";
-}) {
-  const colors = {
-    violet: "text-violet-600 dark:text-violet-400 bg-violet-500/10",
-    emerald: "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10",
-    sky: "text-sky-600 dark:text-sky-400 bg-sky-500/10",
-    amber: "text-amber-600 dark:text-amber-400 bg-amber-500/10",
-    rose: "text-rose-600 dark:text-rose-400 bg-rose-500/10",
-    indigo: "text-indigo-600 dark:text-indigo-400 bg-indigo-500/10",
-  };
+function Service({ d }: P) {
+  const drill = useDrill();
   return (
-    <div className="iris-card p-3">
-      <div className="flex items-center justify-between mb-1.5">
-        <div className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">{label}</div>
-        <div className={cn("w-6 h-6 rounded-md flex items-center justify-center", colors[color])}>
-          <Icon className="w-3 h-3" />
-        </div>
+    <div className="space-y-4 mt-3">
+      <div className="grid lg:grid-cols-2 gap-4">
+        <Panel title="Resolved within SLA" note="Share of tickets due in each period that were resolved on time.">
+          <TimeChart kind="line" data={d.trend} domain={[0, 100]} fmt={percent} series={[{ key: "slaPct", name: "Within SLA", color: "var(--v1)" }]} onPick={(p) => drill({ title: `Missed SLA, ${p.label}`, slice: "sla_missed", on: { from: String(p.from), to: String(p.to) } })} />
+        </Panel>
+        <Panel title="Median time to resolve" note="Half of the tickets resolved took less than this.">
+          <TimeChart kind="line" data={d.trend} fmt={hours} series={[{ key: "medianH", name: "Median", color: "var(--v1)" }]} onPick={(p) => drill({ title: `Resolved, ${p.label}`, slice: "resolved", on: { from: String(p.from), to: String(p.to) } })} />
+        </Panel>
       </div>
-      <div className="text-xl font-bold tabular-nums iris-ticker">{value}</div>
-      <div className={cn("text-[10px] font-medium mt-1 flex items-center gap-0.5", trendUp ? "text-emerald-500" : "text-rose-500")}>
-        {trendUp ? <TrendingUp className="w-2.5 h-2.5" /> : <TrendingDown className="w-2.5 h-2.5" />}
-        {trend} vs last period
+      <Panel title="By priority"><BreakdownTable rows={d.by.priority} dim="priority" dimLabel="Priority" columns={["raised", "resolved", "overdue", "sla", "resp", "median", "p90", "escalated", "reopened"]} /></Panel>
+      <Panel title="By category" note="Sort by a column to find the slowest or least reliable."><BreakdownTable rows={d.by.category} dim="category" dimLabel="Category" columns={["raised", "resolved", "sla", "resp", "median", "p90", "escalated", "reopened"]} /></Panel>
+    </div>
+  );
+}
+
+function Backlog({ d }: P) {
+  const drill = useDrill();
+  const tile = (label: string, v: number, slice?: Slice, bad?: boolean) => (
+    <button type="button" disabled={!slice || !v} onClick={() => slice && drill({ title: label, slice })} className="text-left p-4 border-r border-border last:border-r-0 enabled:hover:bg-muted/30">
+      <div className="text-[12px] text-muted-foreground">{label}</div>
+      <div className="text-[24px] font-semibold leading-tight mt-1" style={bad && v ? { color: "var(--v-bad)" } : undefined}>{num(v)}</div>
+    </button>
+  );
+  return (
+    <div className="space-y-4 mt-3">
+      <div className="iris-card grid grid-cols-2 md:grid-cols-4 overflow-hidden">
+        {tile("Open at period end", d.total.cur.open, "open")}{tile("Past SLA", d.dueSoon.overdue, "overdue", true)}{tile("Due within 1 day", d.dueSoon.today)}{tile("Due within 3 days", d.dueSoon.next3)}
+      </div>
+      <div className="grid lg:grid-cols-2 gap-4">
+        <Panel title="How long open tickets have waited" note="Open tickets by age and priority.">
+          <TimeChart kind="bar" stacked data={d.ageing} series={[{ key: "P0", name: "P0", color: "var(--o1)" }, { key: "P1", name: "P1", color: "var(--o2)" }, { key: "P2", name: "P2", color: "var(--o3)" }, { key: "P3", name: "P3", color: "var(--o4)" }]} />
+        </Panel>
+        <Panel title={`Open tickets by ${d.bucket}`} note="Tickets still open at the end of each period.">
+          <TimeChart kind="line" data={d.trend} series={[{ key: "open", name: "Open", color: "var(--v1)" }]} onPick={(p) => drill({ title: `Open at the end of ${p.label}`, slice: "open", on: { from: String(p.from), to: String(p.to) } })} />
+        </Panel>
+      </div>
+      <Panel title="Who holds the backlog"><BreakdownTable rows={d.by.owner.filter((r) => r.cur.open)} dim="owner" dimLabel="Owner" columns={["open", "overdue", "resolved", "median"]} /></Panel>
+    </div>
+  );
+}
+
+function Studios({ d }: P) {
+  const drill = useDrill();
+  return (
+    <div className="space-y-4 mt-3">
+      <Panel title="Studios"><BreakdownTable rows={d.by.studio} dim="studio" dimLabel="Studio" /></Panel>
+      <Panel title="What each studio raises" note="Tickets raised, ten largest categories. Click a cell to see its tickets.">
+        {d.matrix.studios.length ? <HeatGrid corner="Studio" rows={d.matrix.studios.map((s) => s.label)} cols={d.matrix.categories} values={d.matrix.values} onPick={(r, c) => drill({ title: `${d.matrix.studios[r].label}: ${d.matrix.categories[c]}`, slice: "raised", where: { studio: d.matrix.studios[r].key, category: d.matrix.categories[c] } })} /> : <Empty />}
+      </Panel>
+      <Panel title="Departments"><BreakdownTable rows={d.by.department} dim="department" dimLabel="Department" /></Panel>
+    </div>
+  );
+}
+
+function People({ d }: P) {
+  return (
+    <div className="space-y-4 mt-3">
+      <Panel title="Owners" note="Counted by each ticket's primary owner. Use it to balance work: ticket difficulty differs between people, and small counts swing easily.">
+        <BreakdownTable rows={d.by.owner} dim="owner" dimLabel="Owner" columns={["raised", "resolved", "open", "overdue", "sla", "resp", "median", "reopened"]} limit={25}
+          extra={{ label: "Open / limit", cell: (r) => { const max = EMPLOYEES.find((e) => e.id === r.key)?.maxWorkload; return max ? <span style={r.cur.open > max ? { color: "var(--v-bad)", fontWeight: 600 } : undefined}>{r.cur.open} / {max}</span> : <span className="text-muted-foreground">-</span>; } }} />
+      </Panel>
+      <WorkloadHeatmap />
+      <Panel title="How tickets arrive"><BreakdownTable rows={d.by.source} dim="source" dimLabel="Source" columns={["raised", "resolved", "sla", "resp", "median", "reopened"]} /></Panel>
+    </div>
+  );
+}
+
+const WEEK = ["Wed", "Thu", "Fri", "Sat", "Sun", "Mon", "Tue"], WEEK_IDX = [3, 4, 5, 6, 0, 1, 2];
+const when = (t: number) => new Date(t).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric" });
+
+function Issues({ d }: P) {
+  const drill = useDrill();
+  const from = 6, to = 22;
+  const outside = d.heatmap.flat().reduce((a, b) => a + b, 0) - d.heatmap.reduce((a, r) => a + r.slice(from, to + 1).reduce((x, y) => x + y, 0), 0);
+  const total = Math.max(1, d.total.cur.raised);
+  const ranked = d.by.issue.filter((r) => r.cur.raised).map((r, i, xs) => ({ key: r.key, label: r.label, value: r.cur.raised, hint: `${Math.round((100 * xs.slice(0, i + 1).reduce((a, x) => a + x.cur.raised, 0)) / total)}%` }));
+  return (
+    <div className="space-y-4 mt-3">
+      <div className="grid lg:grid-cols-2 gap-4">
+        <Panel title="Most common issues" note="Tickets raised, with the running share of all tickets."><RankBars rows={ranked} onPick={(key, label) => drill({ title: label, slice: "raised", where: { issue: key } })} /></Panel>
+        <Panel title="When tickets are raised" note={`Day and hour, studio time.${outside ? ` ${outside} more were raised before 6am or after 11pm.` : ""}`}>
+          {d.total.cur.raised ? <HeatGrid small rows={WEEK} cols={Array.from({ length: to - from + 1 }, (_, i) => { const x = from + i; return x === 12 ? "12p" : x > 12 ? `${x - 12}p` : `${x}a`; })} values={WEEK_IDX.map((w) => d.heatmap[w].slice(from, to + 1))} /> : <Empty />}
+          {d.sentimentRecorded > 0 && (
+            <div className="mt-5"><h3 className="text-[13px] font-semibold mb-1">Client mood</h3><p className="text-[12px] text-muted-foreground mb-2">Recorded on {d.sentimentRecorded} of {d.total.cur.raised} tickets.</p><RankBars rows={d.sentiment.map((s) => ({ key: s.label, label: s.label, value: s.count, hint: `${Math.round((100 * s.count) / d.sentimentRecorded)}%` }))} /></div>
+          )}
+        </Panel>
+      </div>
+      <Panel title="Repeat issues" note="The same issue at the same studio, three or more times.">
+        <SimpleTable head={["Issue", "Studio", "Times", "Comparison", "Still open", "Latest"]} rows={d.repeats.map((r) => ({ cells: [r.issue, r.studio, num(r.count), r.previous === null ? "-" : num(r.previous), num(r.open), when(r.lastAt)], onClick: () => drill({ title: `${r.studio}: ${r.issue}`, slice: "raised", where: { issue: r.issue, studio: r.studioKey } }) }))} left={2} />
+      </Panel>
+      <div className="grid lg:grid-cols-2 gap-4">
+        <Panel title="Members with repeat tickets" note="Two or more tickets, matched by Momence profile."><SimpleTable head={["Member", "Main issue", "Tickets", "Open", "Unhappy", "Latest"]} rows={d.members.map((m) => ({ cells: [m.member, m.topIssue, num(m.count), num(m.open), num(m.negative), when(m.lastAt)] }))} left={2} /></Panel>
+        <Panel title="Equipment with repeat faults" note="Two or more tickets for the same item."><SimpleTable head={["Item", "Studio", "Tickets", "Open", "Latest"]} rows={d.assets.map((a) => ({ cells: [a.asset, a.studio, num(a.count), num(a.open), when(a.lastAt)] }))} left={2} /></Panel>
       </div>
     </div>
   );
 }
 
-function InsightCard({
-  type,
-  title,
-  description,
-  confidence,
-  impact,
-  action,
-}: {
-  type: "pattern" | "bottleneck" | "recommendation";
-  title: string;
-  description: string;
-  confidence: number;
-  impact: "High" | "Medium" | "Low";
-  action: string;
-}) {
-  const icons = { pattern: TrendingUp, bottleneck: AlertTriangle, recommendation: Sparkles };
-  const colors = {
-    pattern: "text-violet-500 bg-violet-500/10",
-    bottleneck: "text-amber-500 bg-amber-500/10",
-    recommendation: "text-emerald-500 bg-emerald-500/10",
-  };
-  const impactColors = { High: "text-rose-600 bg-rose-500/10", Medium: "text-amber-600 bg-amber-500/10", Low: "text-sky-600 bg-sky-500/10" };
-  const Icon = icons[type];
+function SimpleTable({ head, rows, left = 1 }: { head: string[]; rows: Array<{ cells: string[]; onClick?: () => void }>; left?: number }) {
+  if (!rows.length) return <Empty>None in this period.</Empty>;
   return (
-    <div className="p-3 rounded-lg border border-border bg-card hover:border-violet-500/30 transition-colors">
-      <div className="flex items-start gap-2 mb-2">
-        <div className={cn("w-7 h-7 rounded-lg flex items-center justify-center shrink-0", colors[type])}>
-          <Icon className="w-3.5 h-3.5" />
-        </div>
-        <div className="flex-1 min-w-0">
-          <div className="text-[13px] font-semibold leading-tight">{title}</div>
-          <div className="flex items-center gap-1.5 mt-0.5">
-            <div className="text-[10px] text-muted-foreground uppercase tracking-wider font-medium">{type}</div>
-            <div className={cn("text-[10px] font-semibold px-1.5 py-0.5 rounded", impactColors[impact])}>{impact} Impact</div>
-          </div>
-        </div>
-      </div>
-      <p className="text-[12px] text-muted-foreground leading-relaxed mb-3">{description}</p>
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 flex-1">
-          <div className="text-[10px] text-muted-foreground">Confidence</div>
-          <div className="flex-1 h-1 rounded-full bg-muted overflow-hidden">
-            <div className="h-full bg-gradient-to-r from-violet-500 to-indigo-500 rounded-full" style={{ width: `${confidence}%` }} />
-          </div>
-          <span className="text-[10px] font-semibold tabular-nums">{confidence}%</span>
-        </div>
-        <button className="text-[11px] font-medium text-violet-600 dark:text-violet-400 flex items-center gap-1 hover:gap-1.5 transition-all whitespace-nowrap">
-          {action} <ArrowRight className="w-3 h-3" />
-        </button>
-      </div>
+    <div className="overflow-x-auto iris-scrollbar -mx-2">
+      <table className="w-full text-[12px] tabular-nums">
+        <thead className="text-muted-foreground"><tr className="border-b border-border">{head.map((h, i) => <th key={h} className={cn("font-medium py-2 px-2 whitespace-nowrap", i < left ? "text-left" : "text-right")}>{h}</th>)}</tr></thead>
+        <tbody>{rows.map((r, y) => <tr key={y} className="border-b border-border/50 hover:bg-muted/30">{r.cells.map((c, i) => <td key={i} title={i < left ? c : undefined} className={cn("py-1.5 px-2", i < left ? "text-left max-w-[260px] truncate" : "text-right whitespace-nowrap")}>{i === 0 && r.onClick ? <button type="button" onClick={r.onClick} className="hover:underline text-left truncate max-w-full">{c}</button> : c}</td>)}</tr>)}</tbody>
+      </table>
     </div>
   );
 }
 
-function AdvancedAICard({
-  title,
-  icon: Icon,
-  color,
-  metrics,
-  items,
-}: {
-  title: string;
-  icon: React.ComponentType<{ className?: string }>;
-  color: "violet" | "emerald" | "amber" | "rose" | "sky" | "indigo";
-  metrics: Array<{ label: string; value: string; trend: string }>;
-  items: string[];
-}) {
-  const colors = {
-    violet: "from-violet-500/10 to-violet-500/5 text-violet-600 dark:text-violet-400 border-violet-500/20",
-    emerald: "from-emerald-500/10 to-emerald-500/5 text-emerald-600 dark:text-emerald-400 border-emerald-500/20",
-    amber: "from-amber-500/10 to-amber-500/5 text-amber-600 dark:text-amber-400 border-amber-500/20",
-    rose: "from-rose-500/10 to-rose-500/5 text-rose-600 dark:text-rose-400 border-rose-500/20",
-    sky: "from-sky-500/10 to-sky-500/5 text-sky-600 dark:text-sky-400 border-sky-500/20",
-    indigo: "from-indigo-500/10 to-indigo-500/5 text-indigo-600 dark:text-indigo-400 border-indigo-500/20",
-  };
-  const colorClass = colors[color];
+const MEASURES: Array<{ id: string; label: string; unit: "n" | "%" | "h"; get: (m: Metrics) => number | null }> = [
+  { id: "raised", label: "Raised", unit: "n", get: (m) => m.raised }, { id: "resolved", label: "Resolved", unit: "n", get: (m) => m.resolved },
+  { id: "open", label: "Open at month end", unit: "n", get: (m) => m.open }, { id: "overdue", label: "Past SLA at month end", unit: "n", get: (m) => m.overdue },
+  { id: "sla", label: "Resolved within SLA", unit: "%", get: (m) => m.slaPct }, { id: "resp", label: "First reply on time", unit: "%", get: (m) => m.respPct },
+  { id: "median", label: "Median time to resolve", unit: "h", get: (m) => m.medianH }, { id: "p90", label: "Slowest 10% took over", unit: "h", get: (m) => m.p90H },
+  { id: "esc", label: "Escalated", unit: "%", get: (m) => m.escalationPct }, { id: "reopen", label: "Reopened", unit: "%", get: (m) => m.reopenPct }, { id: "p0", label: "Critical raised", unit: "n", get: (m) => m.critical },
+];
+
+function Months({ d }: P) {
+  const [id, setId] = React.useState("raised");
+  const [by, setBy] = React.useState<"byStudio" | "byDepartment" | "byCategory">("byStudio");
+  const m = MEASURES.find((x) => x.id === id)!;
+  const cols = d.months.columns;
+  // A rule before each new calendar month, so the two years of a month read as a pair.
+  const starts = (i: number) => i === 0 || cols[i].slice(5) !== cols[i - 1].slice(5);
+  const head = (label: string) => <thead><tr className="border-b border-border"><th className="text-left font-medium py-2 px-2 sticky left-0 bg-card min-w-[190px]">{label}</th>{cols.map((c, i) => <th key={c} className={cn("text-right font-medium py-2 px-2 whitespace-nowrap", starts(i) && "border-l border-border", c === d.months.last && "text-foreground")}>{monthLabel(c)}</th>)}</tr></thead>;
+  const line = (key: string, label: string, values: Metrics[], x: (typeof MEASURES)[number], bold?: boolean) => <tr key={key} className={cn("border-b border-border/50", bold && "font-semibold")}><th scope="row" className="text-left font-medium py-1.5 px-2 sticky left-0 bg-card max-w-[260px] truncate" title={label}>{label}</th>{values.map((v, i) => <td key={i} className={cn("text-right py-1.5 px-2 whitespace-nowrap", starts(i) && "border-l border-border", cols[i] === d.months.last && "bg-muted/40")}>{show(x.get(v), x.unit)}</td>)}</tr>;
   return (
-    <div className={cn("iris-card-elevated p-3 bg-gradient-to-br", colorClass)}>
-      <div className="flex items-center gap-2 mb-3">
-        <div className={cn("w-8 h-8 rounded-lg flex items-center justify-center bg-card/80 backdrop-blur")}>
-          <Icon className={cn("w-4 h-4", colorClass.split(" ").find((c) => c.startsWith("text")))} />
-        </div>
-        <div className="flex-1 min-w-0">
-          <div className="text-[12px] font-semibold leading-tight">{title}</div>
-        </div>
-        <Sparkles className={cn("w-3 h-3", colorClass.split(" ").find((c) => c.startsWith("text")))} />
-      </div>
-
-      {/* Metrics */}
-      <div className="grid grid-cols-2 gap-2 mb-3">
-        {metrics.map((m, i) => (
-          <div key={i} className="p-2 rounded-md bg-card/60 backdrop-blur border border-border/50">
-            <div className="text-[9px] text-muted-foreground uppercase tracking-wider">{m.label}</div>
-            <div className="flex items-center gap-1.5">
-              <span className="text-[14px] font-bold tabular-nums">{m.value}</span>
-              {m.trend !== "-" && (
-                <span className={cn("text-[9px] font-semibold", m.trend.startsWith("-") ? "text-rose-500" : "text-emerald-500")}>
-                  {m.trend}
-                </span>
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* Items */}
-      <div className="space-y-1">
-        {items.map((item, i) => (
-          <div key={i} className="flex items-start gap-1.5 text-[10px] text-muted-foreground leading-relaxed p-1.5 rounded-md bg-card/40">
-            <div className={cn("w-1 h-1 rounded-full mt-1.5 shrink-0", colorClass.split(" ").find((c) => c.startsWith("text")))} />
-            <span>{item}</span>
-          </div>
-        ))}
-      </div>
+    <div className="space-y-4 mt-3">
+      <Panel title="Month by month" note={`The 14 complete months to ${monthLabel(d.months.last)}, with the same month of each year side by side. Filters apply; the period picker does not.`}>
+        <div className="overflow-x-auto iris-scrollbar"><table className="w-full text-[12px] tabular-nums text-muted-foreground [&_td]:text-foreground [&_th[scope]]:text-foreground">{head("Measure")}<tbody>{MEASURES.map((x) => line(x.id, x.label, d.months.total, x))}</tbody></table></div>
+      </Panel>
+      <Panel title="Broken down" action={
+        <div className="flex gap-2 flex-wrap justify-end">
+          <Select value={id} onValueChange={setId}><SelectTrigger className="h-8 w-[200px] text-[12px]" aria-label="Measure"><SelectValue /></SelectTrigger><SelectContent>{MEASURES.map((x) => <SelectItem key={x.id} value={x.id}>{x.label}</SelectItem>)}</SelectContent></Select>
+          <Select value={by} onValueChange={(v) => setBy(v as typeof by)}><SelectTrigger className="h-8 w-[150px] text-[12px]" aria-label="Break down by"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="byStudio">By studio</SelectItem><SelectItem value="byDepartment">By department</SelectItem><SelectItem value="byCategory">By category</SelectItem></SelectContent></Select>
+        </div>}>
+        <div className="overflow-x-auto iris-scrollbar"><table className="w-full text-[12px] tabular-nums text-muted-foreground [&_td]:text-foreground [&_th[scope]]:text-foreground">{head(m.label)}<tbody>{(d.months[by] as MonthRow[]).map((r) => line(r.key, r.label, r.values, m))}{line("all", "All tickets", d.months.total, m, true)}</tbody></table></div>
+      </Panel>
     </div>
+  );
+}
+
+function Quality({ d }: P) {
+  const drill = useDrill();
+  return (
+    <div className="space-y-4 mt-3">
+      <Panel title="Data quality" note="Gaps in the records that weaken the figures on the other tabs.">
+        <ul className="divide-y divide-border/60">
+          {d.quality.map((q) => (
+            <li key={q.id} className="flex items-center gap-4 py-3">
+              {q.count ? <AlertTriangle className="w-4 h-4 shrink-0" style={{ color: q.id === "safety_closed" ? "var(--v-bad)" : "var(--v-warn)" }} aria-label="Has gaps" /> : <CheckCircle2 className="w-4 h-4 shrink-0" style={{ color: "var(--v-good)" }} aria-label="Complete" />}
+              <div className="min-w-0 flex-1"><div className="text-[13px] font-medium">{q.label}</div><div className="text-[12px] text-muted-foreground">{q.why}</div></div>
+              <div className="text-[13px] tabular-nums whitespace-nowrap"><b>{num(q.count)}</b> <span className="text-muted-foreground">of {num(q.of)}</span></div>
+              <Button size="sm" variant="outline" className="h-7 text-[12px]" disabled={!q.count} onClick={() => drill({ title: q.label, slice: q.id })}>View</Button>
+            </li>
+          ))}
+        </ul>
+      </Panel>
+      <Panel title="How the figures are counted">
+        <dl className="grid md:grid-cols-2 gap-x-8 gap-y-3">{KPIS.map((k) => <div key={k.label}><dt className="text-[13px] font-medium">{k.label}</dt><dd className="text-[12px] text-muted-foreground">{k.help}</dd></div>)}</dl>
+        <p className="text-[12px] text-muted-foreground mt-4">Information-only tickets have nothing to resolve, and imported tickets were closed in bulk, so both are left out of everything except tickets raised.</p>
+      </Panel>
+    </div>
+  );
+}
+
+function SavedViews({ query, onOpen }: { query: string; onOpen: (q: string) => void }) {
+  const views = useUserCollections((s) => s.analyticsViews);
+  const save = useUserCollections((s) => s.saveAnalyticsView);
+  const remove = useUserCollections((s) => s.deleteAnalyticsView);
+  const [name, setName] = React.useState("");
+  const [open, setOpen] = React.useState(false);
+  const run = (p: Promise<void>, ok?: string) => p.then(() => { if (ok) { toast.success(ok); setName(""); } }, (e) => toast.error(e instanceof Error ? e.message : "Couldn't save"));
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild><Button variant="outline" size="sm" className="h-8 text-[12px]"><Bookmark className="w-3.5 h-3.5 mr-1.5" />Saved views{views.length ? ` (${views.length})` : ""}</Button></PopoverTrigger>
+      <PopoverContent align="end" className="w-72 p-3 space-y-2">
+        {views.length ? views.map((v) => (
+          <div key={v.id} className="flex items-center gap-1">
+            <button type="button" onClick={() => { onOpen(v.query); setOpen(false); }} className="flex-1 text-left text-[13px] px-2 py-1.5 rounded hover:bg-muted truncate">{v.name}</button>
+            <button type="button" aria-label={`Delete ${v.name}`} onClick={() => void run(remove(v.id))} className="p-1.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted"><Trash2 className="w-3.5 h-3.5" /></button>
+          </div>
+        )) : <p className="text-[12px] text-muted-foreground px-1">Save the current period and filters to reopen them later.</p>}
+        <form className="flex gap-2 pt-2 border-t border-border" onSubmit={(e) => { e.preventDefault(); void run(save(name, query), "View saved"); }}>
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name this view" aria-label="View name" className="h-8 text-[12px]" maxLength={60} />
+          <Button type="submit" size="sm" className="h-8 text-[12px]" disabled={!name.trim()}>Save</Button>
+        </form>
+      </PopoverContent>
+    </Popover>
   );
 }

@@ -6,6 +6,7 @@
 // submits exactly what buildTicketPayload() returns, via ticketsApi.create().
 
 import { inferDepartment } from "./iris-constants";
+import { pinWhen } from "./when";
 import { formatFieldValue, isFieldFilled } from "./template-form";
 import { rosterText, sessionLabelOf } from "./roster-field";
 import { SEVERITY_BY_PRIORITY } from "./template-types";
@@ -61,6 +62,9 @@ export interface TicketPayloadOptions {
   /** Studio code from the live STUDIOS list (omit when the studio has no code). */
   studioCode?: string;
   idempotencyKey?: string;
+  /** The person changed the template's department or priority by hand: routing rules keep their choice. */
+  manualDepartment?: boolean;
+  manualPriority?: boolean;
 }
 
 /** Ticket title: the template's prefill, personalised with the member's name when known. */
@@ -125,7 +129,7 @@ export function assembleTicketDescription(ctx: TemplateTicketContext, draft: Tem
     ["Template", `${template.code} · ${template.title}`],
     ["Studio", draft.studio],
     ["Area", draft.area],
-    ["When", draft.occurred],
+    ["When", pinWhen(draft.occurred)],
     ["Reported by", draft.reportedBy],
     ["System", draft.system],
   ];
@@ -184,7 +188,7 @@ export function buildTicketPayload(
       templateSubcategory: template.subcategory,
       studio: studio || undefined,
       area: draft.area || undefined,
-      occurred: draft.occurred || undefined,
+      occurred: pinWhen(draft.occurred) || undefined,
       reportedBy: draft.reportedBy || undefined,
       system: draft.system || undefined,
       requestedOutcome: draft.requestedOutcome || undefined,
@@ -195,6 +199,8 @@ export function buildTicketPayload(
       templateValues: draft.values,
     },
   };
+  if (opts.manualDepartment && draft.departmentCode) payload.manualRouting = true;
+  if (opts.manualPriority) payload.manualPriority = true;
   if (opts.idempotencyKey) payload.idempotencyKey = opts.idempotencyKey;
   return payload;
 }

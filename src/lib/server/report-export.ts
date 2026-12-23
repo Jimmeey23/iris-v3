@@ -1,7 +1,8 @@
 import "server-only";
 import type { Cell } from "./report-engine";
+import { buildXlsx } from "./xlsx";
 
-export const EXPORT_FORMATS = ["csv", "json", "md", "html"] as const;
+export const EXPORT_FORMATS = ["csv", "xlsx", "json", "md", "html"] as const;
 export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 
 type Exportable = { code: string; name: string; headers: string[]; rows: Cell[][]; generatedAt: string; rangeLabel: string };
@@ -20,7 +21,7 @@ export function slug(name: string) {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
 }
 
-export function exportReport(r: Exportable, format: ExportFormat): { body: string; contentType: string; ext: string } {
+export function exportReport(r: Exportable, format: ExportFormat): { body: string | Uint8Array<ArrayBuffer>; contentType: string; ext: string } {
   switch (format) {
     case "csv":
       // BOM so Excel opens UTF-8 (₹, names) correctly.
@@ -28,6 +29,12 @@ export function exportReport(r: Exportable, format: ExportFormat): { body: strin
         body: "﻿" + [r.headers, ...r.rows].map((row) => row.map(csvCell).join(",")).join("\r\n"),
         contentType: "text/csv; charset=utf-8",
         ext: "csv",
+      };
+    case "xlsx":
+      return {
+        body: new Uint8Array(buildXlsx([{ name: r.name, headerRow: 3, rows: [[{ text: r.name, bold: true }], [`${r.code}, ${r.rangeLabel}`], [], r.headers, ...r.rows] }])),
+        contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ext: "xlsx",
       };
     case "json":
       return {

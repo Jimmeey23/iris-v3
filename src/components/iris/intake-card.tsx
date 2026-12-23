@@ -11,6 +11,9 @@ import { STUDIOS, STUDIO_MAP, DEPT_MAP, DEPARTMENTS, EMPLOYEES, EMPLOYEE_MAP, PR
 import { matchStudio, roomsFor } from "@/lib/iris/aliases";
 import type { MomenceEntity } from "@/components/iris/momence-search-field";
 import { api } from "@/lib/iris/live-data";
+import { slaPreview } from "@/lib/iris/sla-display";
+import { istDate } from "@/lib/iris/when";
+import { realMomenceId } from "@/lib/iris/momence-id";
 import {
   buildRichDraft, memberLines, toMemberSnapshot, WHEN_CHIPS,
 } from "@/lib/iris/intake-details";
@@ -39,12 +42,6 @@ const OWNER_SOURCE = {
   workload: "Lightest workload in the department",
   head: "Department head",
 } as const;
-
-function fmtMins(m: number) {
-  if (m < 60) return `${m}m`;
-  if (m < 1440) return `${Math.round(m / 60)}h`;
-  return `${Math.round(m / 1440)}d`;
-}
 
 export function draftFromIntake(s: IntakeState): AgentTicketDraft {
   return buildRichDraft(s, useAppStore.getState().currentUser).draft;
@@ -114,7 +111,7 @@ export function IntakeCard({
 }: {
   messageId: string;
   state: IntakeState;
-  onSubmit: (draft: AgentTicketDraft) => void;
+  onSubmit: (draft: AgentTicketDraft, intakeMessageId: string) => void;
   onAskAi: (state: IntakeState) => void;
 }) {
   const update = useAppStore((s) => s.updateAIMessage);
@@ -151,6 +148,7 @@ export function IntakeCard({
   const [loadingMember, setLoadingMember] = React.useState(false);
   const pickMember = async (id: string, name: string) => {
     set({ member: { id, name }, memberSnapshot: null });
+    if (!realMomenceId(id)) return; // typed by hand: there is no profile to load
     setLoadingMember(true);
     try {
       const d = await api<Parameters<typeof toMemberSnapshot>[2]>(`/api/momence/members/${encodeURIComponent(id)}`);
@@ -296,7 +294,7 @@ export function IntakeCard({
           <Row label="Member" need={needs.member} done={!!state.member}>
             {state.member ? (
               <div className="space-y-1.5">
-                <Picked icon={User} text={state.member.name} sub={state.member.id} onClear={() => set({ member: null, memberSnapshot: null })} />
+                <Picked icon={User} text={state.member.name} sub={realMomenceId(state.member.id) ?? "Not found in Momence"} onClear={() => set({ member: null, memberSnapshot: null })} />
                 {loadingMember && !state.memberSnapshot && <div className="text-[10px] text-muted-foreground">Loading profile, memberships and visits…</div>}
                 {state.memberSnapshot && (
                   <ul className="rounded-md border border-border bg-muted/30 p-2 space-y-0.5 text-[10.5px] text-muted-foreground">
@@ -369,7 +367,7 @@ export function IntakeCard({
               <input
                 type="date"
                 aria-label="Date it happened"
-                max={new Date().toISOString().slice(0, 10)}
+                max={istDate()}
                 onChange={(e) => e.target.value && set({ when: new Date(e.target.value).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) })}
                 className="h-7 px-2.5 text-[11.5px] rounded-full border border-border bg-background hover:border-primary/50"
               />
@@ -450,7 +448,7 @@ export function IntakeCard({
               variant={urgentBypass ? "destructive" : "default"}
               onClick={() => {
                 set({ done: true });
-                onSubmit(draftFromIntake(state));
+                onSubmit(draftFromIntake(state), messageId);
               }}
             >
               {urgentBypass ? "File urgent ticket" : "Review ticket"}<ChevronDown className="w-3.5 h-3.5 ml-1 -rotate-90" />
@@ -617,7 +615,7 @@ function RoutingRow({
           <div className="text-[10px] text-muted-foreground">
             {EMPLOYEE_MAP[ownerId].name} · {EMPLOYEE_MAP[ownerId].role}
             {state.priority && PRIORITY_CONFIG[state.priority] && (
-              <> · SLA respond {fmtMins(PRIORITY_CONFIG[state.priority].responseMins)} · resolve {fmtMins(PRIORITY_CONFIG[state.priority].resolutionMins)}</>
+              <> · SLA: respond in {slaPreview(state.priority).response}, resolve in {slaPreview(state.priority).resolution}</>
             )}
           </div>
         )}

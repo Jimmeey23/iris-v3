@@ -63,6 +63,9 @@ import {
   type TemplateTicketContext,
   type TemplateTicketDraft,
 } from "@/lib/iris/template-ticket";
+import { slaPreview } from "@/lib/iris/sla-display";
+import { uploadAttachments } from "@/lib/iris/attachments";
+import { AttachmentField } from "@/components/iris/attachment-picker";
 
 const PRIORITIES: Priority[] = ["P0", "P1", "P2", "P3"];
 const AUTO_DEPARTMENT = "__auto__";
@@ -80,12 +83,6 @@ export interface TemplateTicketBuilderProps {
 export function TemplateTicketBuilder(props: TemplateTicketBuilderProps) {
   const [round, setRound] = React.useState(0);
   return <BuilderForm key={`${props.template.code}:${round}`} {...props} onAnother={() => setRound((r) => r + 1)} />;
-}
-
-function hoursLabel(mins: number): string {
-  if (mins < 60) return `${mins} min`;
-  const h = mins / 60;
-  return h >= 48 && h % 24 === 0 ? `${h / 24} days` : `${Math.round(h * 10) / 10} h`;
 }
 
 function newIdempotencyKey(): string {
@@ -120,7 +117,7 @@ function BuilderForm({ template, onBack, onShowDetails, onAnother }: TemplateTic
 
   const [values, setValues] = React.useState<FieldValues>(() => initialFieldValues(form.fields));
   const [titleOverride, setTitleOverride] = React.useState<string | null>(null);
-  const [summary, setSummary] = React.useState(() => form.summaryPrefill || template.description);
+  const [summary, setSummary] = React.useState("");
   const [studio, setStudio] = React.useState(() =>
     form.studio && studioChoices.includes(form.studio) ? form.studio : studioChoices.length === 1 ? studioChoices[0] : "",
   );
@@ -141,6 +138,7 @@ function BuilderForm({ template, onBack, onShowDetails, onAnother }: TemplateTic
   const [savingDraft, setSavingDraft] = React.useState(false);
   const [showDescription, setShowDescription] = React.useState(true);
   const [submitting, setSubmitting] = React.useState(false);
+  const [files, setFiles] = React.useState<File[]>([]);
   const [created, setCreated] = React.useState<{ id: string; ticketId: string } | null>(null);
   const idempotencyKey = React.useRef<string | null>(null);
 
@@ -210,11 +208,20 @@ function BuilderForm({ template, onBack, onShowDetails, onAnother }: TemplateTic
     try {
       const studioCode = STUDIOS.find((s) => s.name === studio)?.code;
       const ticket = await ticketsApi.create(
-        buildTicketPayload(ctx, draft, { studioCode, idempotencyKey: idempotencyKey.current }),
+        buildTicketPayload(ctx, draft, {
+          studioCode,
+          idempotencyKey: idempotencyKey.current,
+          manualDepartment: Boolean(departmentOverride),
+          manualPriority: priority !== template.defaultPriority,
+        }),
       );
       setCreated({ id: ticket.id, ticketId: ticket.ticketId });
       if (draftId) deleteDraft(draftId).catch(() => { /* stale draft is harmless; user can delete it */ });
       toast.success(`Ticket ${ticket.ticketId} created`, { description: title });
+      if (files.length) {
+        const up = await uploadAttachments(ticket.id, files);
+        up.failed.forEach((m) => toast.error(`Ticket created, but a file wasn't attached. ${m}`, { duration: 10000 }));
+      }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Couldn't create the ticket");
     } finally {
@@ -388,7 +395,10 @@ function BuilderForm({ template, onBack, onShowDetails, onAnother }: TemplateTic
             </div>
           </Field>
           <Field label="Summary" required invalid={invalid("Summary")} hint="One or two sentences on what happened. It leads the ticket description.">
-            <Textarea value={summary} onChange={(e) => setSummary(e.target.value)} className="min-h-[76px] text-[13px]" />
+            <Textarea value={summary} onChange={(e) => setSummary(e.target.value)} placeholder={form.summaryPrefill || template.description || "What happened, where and who was affected"} className="min-h-[76px] text-[13px]" />
+          </Field>
+          <Field label="Photos or files" hint="Optional. Up to 6 files, 4 MB each.">
+            <AttachmentField files={files} onFiles={setFiles} />
           </Field>
           <Field label="Studio" required invalid={invalid("Studio")}>
             <Pills options={studioChoices} value={studio} onChange={chooseStudio} format={(s) => s.split(",")[0]} />
@@ -572,7 +582,7 @@ function BuilderForm({ template, onBack, onShowDetails, onAnother }: TemplateTic
             </dd>
             <dt className="text-muted-foreground">SLA</dt>
             <dd>
-              Respond {hoursLabel(pc.responseMins)} · resolve {hoursLabel(pc.resolutionMins)}
+              Respond in {slaPreview(priority).response}, resolve in {slaPreview(priority).resolution}
             </dd>
             <dt className="text-muted-foreground">Target</dt>
             <dd>{template.estimatedResolutionHours}h (template estimate)</dd>

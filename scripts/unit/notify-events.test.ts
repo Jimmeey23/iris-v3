@@ -38,6 +38,8 @@ describe("Notification status events", () => {
       "escalated",
       "sla_at_risk",
       "sla_breached",
+      "sla_extension_requested",
+      "sla_extension_decided",
     ] as const;
     expect(Object.keys(RULE_EVENT).sort()).toEqual([...events].sort());
     for (const name of Object.values(RULE_EVENT)) expect(typeof name).toBe("string");

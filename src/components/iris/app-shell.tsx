@@ -156,6 +156,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     void dataVersion;
     return ALL_TICKETS.filter((t) => t.slaStatus === "breached" && t.status !== "resolved" && t.status !== "closed").length;
   }, [dataVersion]);
+  // Keep the list current while the tab is open: only changed tickets are fetched.
+  useVisibleInterval(() => {
+    void import("@/lib/iris/live-data").then((m) => m.syncTickets()).catch(() => undefined);
+  }, 60_000);
   const [refreshing, setRefreshing] = React.useState(false);
   const refreshData = async () => {
     setRefreshing(true);

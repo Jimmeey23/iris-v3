@@ -220,3 +220,21 @@ export const mainPool: Pool = new Proxy({} as Pool, {
 export function asSandboxSystem<T>(fn: (c: PoolClient) => Promise<T>) {
   return inTransaction(getSandboxPool(), fn, SYSTEM_PRELUDE);
 }
+
+/**
+ * A stand-in for a PoolClient that borrows a connection only for the length of each query.
+ *
+ * Use it for work that waits on something slow between queries (an AI call, Momence): with
+ * `withUser` the connection and its transaction stay held for the whole wait, and five such
+ * requests empty the pool and stall every other request. Queries run one at a time, each in
+ * its own short RLS-enforced transaction, so there is no cross-query atomicity: read-only use.
+ */
+export function detachedClient(userId: string): PoolClient {
+  let tail: Promise<unknown> = Promise.resolve();
+  const query = (...args: unknown[]) => {
+    const next = tail.then(() => withUser(userId, (c) => (c.query as (...a: unknown[]) => Promise<unknown>)(...args)));
+    tail = next.catch(() => undefined);
+    return next;
+  };
+  return { query } as unknown as PoolClient;
+}

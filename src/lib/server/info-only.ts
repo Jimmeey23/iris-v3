@@ -18,7 +18,24 @@ export const INFO_ONLY_CATEGORIES = ["Trainer Feedback"] as const;
 const NO_SHOW_PATTERN = "no[ -]?show|did ?n.?t (show|turn up|come)|never (came|showed)";
 const CANCELLED_PATTERN = "class (was |got |had to be )?cancel";
 
-export function isInfoOnlySubcategory(subcategory: string | null | undefined, category?: string | null, text = ""): boolean {
+/**
+ * Safety always wins over the information-only rule: a P0, or a report that describes an
+ * injury, harassment or unsafe contact, stays open with an SLA and escalation however it is
+ * filed. Answers and names that only mention the topic ("Injury: No injury", the subcategory
+ * "Injury Prevention and Safety") are removed before matching.
+ */
+export const SAFETY_PATTERN =
+  "injur|bleed|fractur|sprain|unconscious|faint(ed|ing)|collaps|ambulance|hospital|harass|molest|assault|grop|abus(e|ed|ive)|inappropriate(ly)? (touch|contact|comment|behaviou?r)|touched (me|her|him|them) inappropriately|unsafe|felt violated|threaten(ed|ing) (me|her|him|them|staff|a member)";
+export const SAFETY_IGNORE =
+  "injury prevention( and safety)?|injury[ -]?friendly|(no|not|without|nobody|never|wasn.?t|isn.?t|none)( one| any| been| was| were)? (injur[a-z]*|hurt)|injury: *(no injury|none|don.?t know)|threatening to leave";
+
+export function isSafetyReport(text: string, priority?: string | null): boolean {
+  if (priority === "P0") return true;
+  return new RegExp(SAFETY_PATTERN, "i").test(text.replace(new RegExp(SAFETY_IGNORE, "gi"), " "));
+}
+
+export function isInfoOnlySubcategory(subcategory: string | null | undefined, category?: string | null, text = "", priority?: string | null): boolean {
+  if (isSafetyReport(text, priority)) return false;
   if (subcategory && (INFO_ONLY_SUBCATEGORIES as readonly string[]).includes(subcategory)) return true;
   if (!category || !(INFO_ONLY_CATEGORIES as readonly string[]).includes(category)) return false;
   const all = `${subcategory ?? ""} ${text}`;
@@ -70,8 +87,10 @@ export async function applyInfoOnlyPolicy(c: PoolClient, ticketId: string): Prom
              or (category = any($4::text[])
                  and not (concat_ws(' ', subcategory, title, description, collected_info::text) ~* $5
                           and concat_ws(' ', subcategory, title, description, collected_info::text) ~* $6)))
+        and priority is distinct from 'P0'
+        and not (regexp_replace(concat_ws(' ', title, description), $7, ' ', 'gi') ~* $8)
         and status not in ('resolved', 'closed')`,
-    [ticketId, NOTE, INFO_ONLY_SUBCATEGORIES, INFO_ONLY_CATEGORIES, NO_SHOW_PATTERN, CANCELLED_PATTERN],
+    [ticketId, NOTE, INFO_ONLY_SUBCATEGORIES, INFO_ONLY_CATEGORIES, NO_SHOW_PATTERN, CANCELLED_PATTERN, SAFETY_IGNORE, SAFETY_PATTERN],
   );
   if (!rowCount) return false;
   await c.query(

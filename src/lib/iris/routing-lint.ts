@@ -1,10 +1,13 @@
 import { normalizeRoutePriority } from "./routing-engine";
+import { CATEGORY_MAP } from "./constants";
 
 function unquote(v: string): string {
   const t = v.trim();
   if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) return t.slice(1, -1).trim();
   return t;
 }
+
+const KNOWN_CATEGORIES = new Set(Object.keys(CATEGORY_MAP).map((c) => c.toLowerCase()));
 
 /** Fields routing-engine `readTicketField` understands. Anything else reads as "" and never matches. */
 export const ROUTING_FIELDS = [
@@ -35,6 +38,8 @@ export function lintRoutingCondition(condition: string): string[] {
     const field = m[1].toLowerCase();
     if (!(ROUTING_FIELDS as readonly string[]).includes(field)) {
       problems.push(`Unknown field "${m[1]}" - the clause can never be true.`);
+    } else if (field === "category" && m[2] === "=" && !KNOWN_CATEGORIES.has(unquote(m[3]).toLowerCase())) {
+      problems.push(`No ticket is filed under a category called "${unquote(m[3])}", so the clause never matches.`);
     } else if (field === "priority" && !normalizeRoutePriority(unquote(m[3]))) {
       problems.push(`"${unquote(m[3])}" isn't a priority (use P0–P3 or Critical/High/Medium/Low).`);
     } else if ((m[2] === ">=" || m[2] === "<=") && field !== "priority" && !Number.isFinite(Number(unquote(m[3])))) {

@@ -58,6 +58,11 @@ interface AppState {
   conversationState: ConversationState;
   setConversationState: (state: ConversationState | Partial<ConversationState>) => void;
   resetConversation: () => void;
+  /** Files waiting to be attached to the next ticket created from the chat. */
+  pendingFiles: File[];
+  setPendingFiles: (files: File[]) => void;
+  /** Put a saved conversation back after a page refresh. */
+  restoreChat: (messages: AIMessage[], transcript: any[]) => void;
 
   // Signed-in user (set by <AuthGate> from /api/auth/me)
   currentUser: CurrentUser;
@@ -166,6 +171,8 @@ export interface AgentTicketDraft {
   routingAlso?: string[];
   /** True when the user changed department or owner by hand; the server keeps their choice. */
   manualRouting?: boolean;
+  /** True when the user chose the priority; routing rules then leave it alone. */
+  manualPriority?: boolean;
   /** Presentation-only details for the review card (owner, SLA, steps, member profile...). */
   extras?: import("./intake-details").DraftExtras;
 }
@@ -251,8 +258,12 @@ export interface AIMessage {
   variant?: "default" | "question" | "info" | "success" | "investigation" | "ticket" | "draft" | "error" | "intake";
   /** Ticket proposed by the AI agent, awaiting the user's confirmation. */
   ticketDraft?: AgentTicketDraft;
+  /** The intake form this draft was built from, so it can be reopened and edited. */
+  intakeMessageId?: string;
   /** Set when the user discarded the draft. */
   discarded?: boolean;
+  /** Discarded because it was reopened for changes, not thrown away. */
+  superseded?: boolean;
   /** Set once the draft has been created. */
   createdTicket?: { id: string; ticketId: string };
   /** Structured intake form shown in this message. */
@@ -321,7 +332,10 @@ export const useAppStore = create<AppState>()(
       aiMessages: [],
       addAIMessage: (msg) => set((s) => ({ aiMessages: [...s.aiMessages, msg] })),
       updateAIMessage: (id, patch) => set((s) => ({ aiMessages: s.aiMessages.map((m) => (m.id === id ? { ...m, ...patch } : m)) })),
-      clearAIChat: () => set({ aiMessages: [], aiTranscript: [], conversationState: createInitialState() }),
+      clearAIChat: () => set({ pendingFiles: [], aiMessages: [], aiTranscript: [], conversationState: createInitialState() }),
+      pendingFiles: [],
+      setPendingFiles: (files) => set({ pendingFiles: files }),
+      restoreChat: (messages, transcript) => set({ aiMessages: messages, aiTranscript: transcript as never }),
       aiTranscript: [],
       setAiTranscript: (t) => set({ aiTranscript: t }),
       conversationState: createInitialState(),

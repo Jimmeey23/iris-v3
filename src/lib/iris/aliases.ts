@@ -94,10 +94,10 @@ export const STUDIO_ALIAS_MAP: Record<string, string[]> = {
     "supreme hq bandra", "supreme hq", "supreme headquarters", "supreme head quarters", "supreme", "shq", "hq",
     "headquarters", "bandra", "bandra west", "bandra w", "pali hill", "khar",
   ],
-  KHB: ["kenkere house", "kenkere", "kenkre", "kenkeri", "khb", "kkh", "indiranagar", "indira nagar"],
+  KHB: ["kenkere house", "kenkere", "kenkre", "kenkeri", "khb", "kkh", "lavelle road", "lavelle rd", "lavelle", "vittal mallya road", "vittal mallya"],
   CCB: [
     "the studio by copper & cloves", "copper & cloves", "copper and cloves", "copper n cloves", "copper cloves",
-    "copper", "cloves", "c&c", "cnc", "ccb",
+    "copper", "cloves", "c&c", "cnc", "ccb", "indiranagar", "indira nagar",
   ],
   CTS: ["courtside", "court side", "cts"],
   PU: ["pop up studio", "pop up", "popup", "pop-up"],
@@ -256,9 +256,20 @@ export function matchPerson(raw: string, names: readonly string[]): string | nul
   for (const p of people) {
     const firstCap = p.full.split(" ")[0];
     const nick = NICKNAMES[firstCap];
-    if (nick?.some((n) => hasPhrase(t, n))) return p.full;
+    if (nick?.some((n) => hasPhrase(t, n) && (!WORD_NICKNAMES.has(n) || usedAsName(raw, n)))) return p.full;
   }
   return unique((p) => p.first.length >= 5 && fuzzyWord(t, p.first));
+}
+
+/** Nicknames that are also ordinary words ("chai at the desk", "a rich client", "push the door"). */
+const WORD_NICKNAMES = new Set(["chai", "rich", "rick", "push", "pushy", "sid", "ani", "viv"]);
+/** The word is used as a name: "trainer Rich", "Rich's class", "with Chai" - capitalised and in a people position. */
+function usedAsName(raw: string, nick: string): boolean {
+  const cap = nick[0].toUpperCase() + nick.slice(1);
+  return (
+    new RegExp(`\\b(trainer|instructor|coach|teacher)\\s+${nick}\\b`, "i").test(raw) ||
+    new RegExp(`\\b(with|by|from|and|asked|told|about)\\s+${cap}\\b|\\b${cap}(['\u2019]s\\b|\\s+(was|is|came|started|taught|didn|arrived|cancelled|said|told)\\b)`).test(raw)
+  );
 }
 
 /** Trainer named in the text, preferring the live list and falling back to the known roster. */

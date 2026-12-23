@@ -12,12 +12,35 @@ import { evaluateRoutingRules, selectBestAssignee, type AssignableEmployee, type
 import { computeSlaTargets, type BusinessHoursMap } from "@/lib/iris/sla-calculator";
 import { decideOwnership, policyCollectedInfo } from "@/lib/iris/ownership-policy";
 import { pool } from "@/lib/server/db";
+import { realMomenceId } from "@/lib/iris/momence-id";
 import { enrichTicket } from "@/lib/server/ai-enrich";
 
-export async function GET() {
+export async function GET(request: Request) {
   const auth = await requireSession();
   if ("error" in auth) return auth.error;
+  // ?since=<ISO>: only tickets that changed after it, so an open tab can stay current for a few
+  // bytes a minute instead of re-reading every ticket and thread.
+  const sinceRaw = new URL(request.url).searchParams.get("since");
+  const since = sinceRaw && !Number.isNaN(Date.parse(sinceRaw)) ? new Date(sinceRaw) : null;
   try {
+    const now = new Date().toISOString();
+    if (since) {
+      const rows = await withUser(auth.session.user_id, async (c) =>
+        (
+          await c.query(
+            `${TICKET_LIST_SELECT}
+              where t.updated_at > $1
+                 or t.id in (select a.ticket_id from ticket_activities a where a.created_at > $1)
+                 or t.id in (select m.ticket_id from ticket_comments m where m.created_at > $1)
+              order by t.created_at desc limit 500`,
+            [since],
+          )
+        ).rows,
+      );
+      if (rows.length) await asSystem((c) => attachThreads(c, rows));
+      sweepAfterResponse();
+      return NextResponse.json({ tickets: rows.map(toClientTicket), now, partial: true });
+    }
     // RLS decides which tickets are visible; threads for exactly those ids are
     // then read in one batch without re-checking access per row.
     const rows = await withUser(auth.session.user_id, async (c) =>
@@ -27,7 +50,7 @@ export async function GET() {
     // Every open tab polls this route - the request-driven sweeps (SLA, escalation,
     // outbox drain) ride on it after the response, claimed once per window.
     sweepAfterResponse();
-    return NextResponse.json({ tickets: rows.map(toClientTicket) });
+    return NextResponse.json({ tickets: rows.map(toClientTicket), now });
   } catch (err) {
     return dbError(err);
   }
@@ -119,8 +142,11 @@ export async function POST(request: Request) {
         description,
       });
 
+      // The person filing picked department / owner / priority by hand: their choice stands.
+      const manualRouting = b.manualRouting === true;
+      const manualPriority = b.manualPriority === true;
       let effectiveDepartmentCode = str(b.departmentCode, 10)
-        ? b.applyRoutingRules === false
+        ? b.applyRoutingRules === false || manualRouting
           ? str(b.departmentCode, 10)
           : routed.matchedRule?.department_code && routed.matchedRule.department_code !== "Any"
             ? routed.matchedRule.department_code
@@ -128,7 +154,8 @@ export async function POST(request: Request) {
         : routed.departmentCode;
 
       const effectivePriority =
-        b.applyRoutingRules === false
+        // A rule may raise urgency, never quietly downgrade a P0 or a hand-picked priority.
+        b.applyRoutingRules === false || manualPriority || requestedPriority === "P0"
           ? requestedPriority
           : routed.matchedRule && routed.priority
             ? routed.priority
@@ -141,9 +168,8 @@ export async function POST(request: Request) {
       let departmentCodes = strList(b.departmentCodes);
       let policyInfo: Record<string, unknown> | null = null;
       const overrideOwners = b.overrideOwners === true && session.role === "admin";
-      // The person filing picked department / owner by hand in the intake card: keep it.
-      const manualRouting = b.manualRouting === true;
       if (manualRouting) {
+        effectiveAssigneeId ??= explicitAssigneeIds[0] ?? null;
         policyInfo = { _routing: { decided_by: "manual", department: effectiveDepartmentCode, owner: effectiveAssigneeId } };
         if (effectiveDepartmentCode) departmentCodes = [...new Set([effectiveDepartmentCode, ...departmentCodes])];
       } else if (!overrideOwners) {
@@ -234,9 +260,9 @@ export async function POST(request: Request) {
           effectiveAssigneeId,
           session.employee_id,
           str(b.affectedClient, 200),
-          str(b.clientMomenceId, 64),
+          str(realMomenceId(b.clientMomenceId), 64),
           str(b.membershipId, 64),
-          str(b.bookingId, 64),
+          str(realMomenceId(b.bookingId), 64),
           str(b.businessImpact),
           str(b.operationalImpact),
           str(b.severity, 40),

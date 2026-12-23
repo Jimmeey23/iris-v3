@@ -8,6 +8,7 @@ import { IrisLoadingScreen } from "./intro-animation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api, ApiError, loadAll } from "@/lib/iris/live-data";
+import { clearSavedChat } from "@/lib/iris/chat-persist";
 import { loadLibrary } from "@/lib/iris/library-api";
 import { useAppStore, type CurrentUser, type ViewName } from "@/lib/iris/store";
 import { useSettingsStore } from "@/lib/iris/settings-store";
@@ -31,6 +32,9 @@ let takenResetToken: string | null | undefined;
 /** Drop the previous person's data and navigation so the next sign-in can't see it. */
 function resetClientSession() {
   ALL_TICKETS.length = 0;
+  // Shared studio devices: the next person must not see this person's conversation or files.
+  clearSavedChat();
+  useAppStore.getState().clearAIChat();
   useAppStore.setState({ selectedTicketId: null, currentView: "overview" });
   useAppStore.getState().bumpData();
 }

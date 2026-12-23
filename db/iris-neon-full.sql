@@ -543,7 +543,7 @@ create table if not exists iris.app_settings (
 create table if not exists iris.routing_rules (
   id              uuid primary key default gen_random_uuid(),
   name            text not null unique,
-  condition       text not null,                  -- e.g. 'category=Facilities AND subcategory=HVAC'
+  condition       text not null,                  -- e.g. 'category=Repair and Maintenance AND subcategory=AC & Ventilation Repairs'
   department_code text,                           -- null / 'Any' = keep classifier's choice
   priority        text not null default 'Auto',   -- 'Critical' | 'High' | 'Medium' | 'Low' | 'Auto'
   sort_order      integer not null default 100,
@@ -2005,7 +2005,7 @@ insert into iris.app_settings (key, value, category, description, is_public) val
   ('sla.timezone', '"Asia/Kolkata"'::jsonb, 'sla', 'Timezone for SLA business-hour maths', false),
   ('ai.confidence_threshold', '70'::jsonb, 'ai', 'Minimum AI confidence to auto-route', false),
   ('ai.auto_investigate', 'true'::jsonb, 'ai', 'Run investigation automatically after ticket creation', false),
-  ('ai.daily_token_limit', '50000'::jsonb, 'ai', 'Daily token limit', false),
+  ('ai.daily_token_limit', '500000'::jsonb, 'ai', 'Daily token limit', false),
   ('ai.monthly_budget_usd', '500'::jsonb, 'ai', 'Monthly AI budget (USD)', false),
   ('ai.alert_threshold_pct', '80'::jsonb, 'ai', 'Alert when this % of budget is used', false),
   ('notifications.in_app_enabled', 'true'::jsonb, 'notifications', 'Enable in-app notifications', false),
@@ -2020,9 +2020,9 @@ on conflict (key) do nothing;   -- never overwrite values an admin has changed
 
 -- ---- Routing rules ---------------------------------------------------------
 insert into iris.routing_rules (name, condition, department_code, priority, sort_order, is_active) values
-  ('HVAC issues → Facilities Lead', 'category=Facilities AND subcategory=HVAC', 'FAC', 'High', 10, true),
-  ('Momence payment → Finance', 'category=Payment AND source=Momence', 'PAY', 'Medium', 20, true),
-  ('VIP client → Director escalation', 'client.tier=VIP AND priority>=P1', 'MGT', 'Critical', 30, true),
+  ('HVAC issues → Facilities Lead', 'category=Repair and Maintenance AND subcategory=AC & Ventilation Repairs', 'FAC', 'High', 10, true),
+  ('Momence payment → Finance', 'category=Operating Systems AND subcategory=Stripe and Razorpay', 'PAY', 'Medium', 20, true),
+  ('VIP client → Director escalation', 'tags=VIP AND priority>=P1', 'MGT', 'Critical', 30, true),
   ('Bengaluru → Bengaluru team', 'studio.city=Bengaluru', null, 'Auto', 40, true),
   ('Trainer complaints → HR', 'category=HR AND subcategory=Performance', 'HRV', 'Medium', 50, false)
 on conflict (name) do nothing;

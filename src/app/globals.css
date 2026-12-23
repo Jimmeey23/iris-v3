@@ -1410,3 +1410,7 @@ html[data-reduce-motion="true"] *::after {
 .tr-export-menu button { display: grid; width: 100%; text-align: left; gap: 1px; padding: 7px 9px; border: 0; border-radius: 7px; background: transparent; font-size: 12px; font-weight: 500; color: var(--foreground); cursor: pointer; }
 .tr-export-menu button:hover { background: var(--muted); }
 .tr-export-menu small { font-size: 10px; color: var(--muted-foreground); font-weight: 400; }
+
+/* Analytics charts: colour-blind-checked series, one ordered ramp (P0 strongest) and reserved status colours. */
+.viz { --v1: #257de0; --v2: #f47230; --v3: #00b894; --o1: #0e3d7e; --o2: #2370cd; --o3: #519ced; --o4: #9dc8f7; --v-good: #006c10; --v-warn: #8a5a00; --v-bad: #c02c2d; --v-grid: rgba(0,0,0,.08); }
+.dark .viz { --v1: #338ced; --v2: #e76624; --v3: #00a888; --o1: #cce3fd; --o2: #84b9f3; --o3: #338ced; --o4: #1b64be; --v-good: #3ccf55; --v-warn: #fbb315; --v-bad: #ff7b7c; --v-grid: rgba(255,255,255,.1); }

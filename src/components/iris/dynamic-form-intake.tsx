@@ -30,10 +30,14 @@ import {
   STUDIO_LAYOUTS,
   inferPriority,
   inferDepartment,
-  PRIORITY_SLA_HOURS,
 } from "@/lib/iris/iris-constants";
 import { cn } from "@/lib/utils";
 import { TrainerSelect } from "@/components/iris/trainer-select";
+import { slaPreview } from "@/lib/iris/sla-display";
+import { pinWhen } from "@/lib/iris/when";
+import { realMomenceId } from "@/lib/iris/momence-id";
+import { uploadAttachments } from "@/lib/iris/attachments";
+import { AttachmentField } from "@/components/iris/attachment-picker";
 import { MomenceSearchField, MomenceEntity } from "@/components/iris/momence-search-field";
 import {
   X,
@@ -66,6 +70,7 @@ interface FormData {
   priority: string;
   severity: string;
   affectedClient: string;
+  clientMomenceId: string;
   membershipType: string;
   trainer: string;
   classFormat: string;
@@ -79,8 +84,12 @@ interface FormData {
   sessionTime: string;
   additionalContext: string;
   requestedOutcome: string;
-  attachments: string[];
 }
+
+const FORM_PRIORITY = { critical: "P0", high: "P1", medium: "P2", low: "P3" } as const;
+/** Money questions belong to the issue, not the category: Stripe and Razorpay sit under Operating Systems. */
+const isPaymentIssue = (category: string, subcategory: string) =>
+  /stripe|razorpay|payment|charge|debit|receipt|invoice|refund|renewal|cash|pos system|billing|pricing|price/i.test(subcategory) || category === "Pricing and Memberships";
 
 const DEPT_CODE: Record<string, string> = {
   training: "TRN", operations: "OPS", "sales-client-servicing": "SCS", marketing: "MKT", management: "MGT", accounts: "PAY",
@@ -120,7 +129,7 @@ export function DynamicFormIntake({ onClose, template }: { onClose: () => void; 
   const [deptOverride, setDeptOverride] = React.useState<string>(template?.departmentCode ?? "");
   const [form, setForm] = React.useState<FormData>({
     title: tplForm?.titlePrefill ?? template?.title ?? "",
-    summary: tplForm?.summaryPrefill ?? template?.description ?? "",
+    summary: "",
     category: tplForm?.category ?? "",
     subcategory: tplForm?.subcategory ?? "",
     studio: tplForm?.studio ?? (tplForm?.studioOptions?.length === 1 ? tplForm.studioOptions[0] : ""),
@@ -128,6 +137,7 @@ export function DynamicFormIntake({ onClose, template }: { onClose: () => void; 
     priority: template ? PRIORITY_TO_FORM[template.defaultPriority] : "",
     severity: template?.defaultSeverity ?? "",
     affectedClient: "",
+    clientMomenceId: "",
     membershipType: "",
     trainer: "",
     classFormat: "",
@@ -141,7 +151,6 @@ export function DynamicFormIntake({ onClose, template }: { onClose: () => void; 
     sessionTime: "",
     additionalContext: "",
     requestedOutcome: tplForm?.requestedOutcome ?? "",
-    attachments: [],
   });
 
   const updateForm = (field: keyof FormData, value: string) => {
@@ -185,11 +194,24 @@ export function DynamicFormIntake({ onClose, template }: { onClose: () => void; 
   const departmentName =
     (deptOverride && DEPT_MAP[deptOverride]?.name) || IRIS_DEPARTMENTS.find((d) => d.id === computedDepartment)?.name || "";
 
-  const computedSLA = React.useMemo(() => {
-    if (!form.priority) return null;
-    const slaMap: Record<string, number> = { critical: PRIORITY_SLA_HOURS.critical, high: PRIORITY_SLA_HOURS.high, medium: PRIORITY_SLA_HOURS.medium, low: PRIORITY_SLA_HOURS.low };
-    return slaMap[form.priority] || 48;
-  }, [form.priority]);
+  const computedSLA = form.priority ? slaPreview(FORM_PRIORITY[form.priority as keyof typeof FORM_PRIORITY] ?? "P2") : null;
+
+  const [submitting, setSubmitting] = React.useState(false);
+  // One key per open form: pressing Create again after a timeout returns the first ticket.
+  const idempotencyKey = React.useRef(`form-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`);
+  const [files, setFiles] = React.useState<File[]>([]);
+  const [pristine] = React.useState(() => JSON.stringify([form, templateValues]));
+  const dirty = files.length > 0 || owners.length > 0 || JSON.stringify([form, templateValues]) !== pristine;
+  const requestClose = () => {
+    if (submitting) return;
+    if (!dirty || window.confirm("Close this form? What you've entered will be lost.")) onClose();
+  };
+  React.useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
 
   const canProceed = React.useMemo(() => {
     switch (steps[step].id) {
@@ -204,7 +226,6 @@ export function DynamicFormIntake({ onClose, template }: { onClose: () => void; 
     }
   }, [step, form, steps, tplForm, templateValues]);
 
-  const [submitting, setSubmitting] = React.useState(false);
   const handleSubmit = async () => {
     if (submitting) return;
     setSubmitting(true);
@@ -215,7 +236,7 @@ export function DynamicFormIntake({ onClose, template }: { onClose: () => void; 
     const extras: Array<[string, string]> = [
       ...templateExtras,
       ["Area", form.area], ["Trainer", form.trainer], ["Class format", form.classFormat], ["System", form.system],
-      ["When", form.occurred], ["Session", form.sessionTime], ["Payment", [form.paymentAmount, form.paymentMethod, form.paymentReference].filter(Boolean).join(" · ")],
+      ["When", pinWhen(form.occurred)], ["Session", form.sessionTime], ["Payment", [form.paymentAmount, form.paymentMethod, form.paymentReference].filter(Boolean).join(" · ")],
       ["Requested outcome", form.requestedOutcome], ["Additional context", form.additionalContext],
     ];
     const details = extras.filter(([, v]) => v && v.trim()).map(([k, v]) => `${k}: ${v.trim()}`).join("\n");
@@ -232,16 +253,24 @@ export function DynamicFormIntake({ onClose, template }: { onClose: () => void; 
         departmentCodes: [...new Set([deptOverride && DEPT_MAP[deptOverride] ? deptOverride : DEPT[computedDepartment], ...extraDepts].filter(Boolean))],
         assigneeIds: owners,
         affectedClient: form.affectedClient,
+        clientMomenceId: realMomenceId(form.clientMomenceId),
+        idempotencyKey: idempotencyKey.current,
+        // An owner picked here is a decision, not a suggestion: standing rules don't replace it.
+        ...(owners.length ? { manualRouting: true, assigneeId: owners[0] } : {}),
         recommendedResolution: [form.requestedOutcome, template?.recommendedActions].filter(Boolean).join("\n\n") || undefined,
         source: "form_intake",
         tags: [form.category, form.subcategory, template?.code].filter(Boolean),
         collectedInfo: {
           ...form,
-          attachments: undefined,
+          occurred: pinWhen(form.occurred),
           ...(template ? { templateCode: template.code, templateFields: Object.fromEntries(templateExtras.filter(([, v]) => v)) } : {}),
         },
       });
       toast.success(`Ticket ${t.ticketId} created`);
+      if (files.length) {
+        const up = await uploadAttachments(t.id, files);
+        up.failed.forEach((m) => toast.error(`Ticket created, but a file wasn't attached. ${m}`, { duration: 10000 }));
+      }
       setCurrentView("all_tickets");
       onClose();
     } catch (e) {
@@ -254,7 +283,7 @@ export function DynamicFormIntake({ onClose, template }: { onClose: () => void; 
   const progressPct = ((step + 1) / steps.length) * 100;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/60 backdrop-blur-md" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/60 backdrop-blur-md" onClick={requestClose}>
       <div
         className="bg-card border border-border rounded-2xl w-full max-w-3xl max-h-[92vh] flex flex-col iris-shadow-hero iris-scale-in overflow-hidden"
         onClick={(e) => e.stopPropagation()}
@@ -271,7 +300,7 @@ export function DynamicFormIntake({ onClose, template }: { onClose: () => void; 
                 {template ? `Template ${template.code} · structured intake` : "Structured form - alternative to AI chat"}
               </div>
             </div>
-            <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={onClose}>
+            <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" aria-label="Close form" onClick={requestClose}>
               <X className="w-4 h-4" />
             </Button>
           </div>
@@ -483,11 +512,11 @@ export function DynamicFormIntake({ onClose, template }: { onClose: () => void; 
                 <MomenceSearchField
                   type="momence_member"
                   placeholder="Search by name, phone, or email..."
-                  onSelect={(entity: MomenceEntity) => updateForm("affectedClient", entity.name)}
+                  onSelect={(entity: MomenceEntity) => setForm((prev) => ({ ...prev, affectedClient: entity.name, clientMomenceId: realMomenceId(entity.id) ?? "" }))}
                 />
               </FormField>
               {form.affectedClient && (
-                <FormField label="Membership Type" hint="Auto-detected from Momence">
+                <FormField label="Membership Type" hint="Choose the one on their account">
                   <select
                     value={form.membershipType}
                     onChange={(e) => updateForm("membershipType", e.target.value)}
@@ -523,7 +552,7 @@ export function DynamicFormIntake({ onClose, template }: { onClose: () => void; 
                   <OptionButtons options={[...SYSTEMS]} value={form.system} onChange={(v) => updateForm("system", v)} />
                 </FormField>
               ) : null}
-              {form.category === "Pricing and Memberships" || form.category === "Tech Issues" ? (
+              {isPaymentIssue(form.category, form.subcategory) ? (
                 <>
                   <FormField label="Payment Amount (if relevant)" hint="Amount in question">
                     <input
@@ -559,6 +588,9 @@ export function DynamicFormIntake({ onClose, template }: { onClose: () => void; 
                   rows={3}
                   className="w-full px-3 py-2 text-[13px] rounded-lg border border-border bg-card focus:outline-none focus:border-violet-500 resize-none"
                 />
+              </FormField>
+              <FormField label="Photos or files" hint="Up to 6 files, 4 MB each">
+                <AttachmentField files={files} onFiles={setFiles} />
               </FormField>
               <FormField label="Requested Outcome" hint="What resolution would you like?">
                 <OptionButtons
@@ -619,7 +651,8 @@ export function DynamicFormIntake({ onClose, template }: { onClose: () => void; 
                     <div className="flex items-center justify-between">
                       <div>
                         <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">SLA Resolution Target</div>
-                        <div className="text-[14px] font-bold text-violet-600 dark:text-violet-400">{computedSLA} hours</div>
+                        <div className="text-[14px] font-bold text-violet-600 dark:text-violet-400">{computedSLA.resolution}</div>
+                        <div className="text-[11px] text-muted-foreground">Due {computedSLA.resolveByLabel} · first response within {computedSLA.response}</div>
                       </div>
                       <Sparkles className="w-5 h-5 text-violet-500" />
                     </div>
@@ -636,7 +669,7 @@ export function DynamicFormIntake({ onClose, template }: { onClose: () => void; 
             variant="outline"
             size="sm"
             className="h-8 text-[12px]"
-            onClick={() => step > 0 ? setStep(step - 1) : onClose()}
+            onClick={() => step > 0 ? setStep(step - 1) : requestClose()}
           >
             <ChevronLeft className="w-3 h-3 mr-1" />
             {step === 0 ? "Cancel" : "Back"}

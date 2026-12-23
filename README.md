@@ -80,12 +80,24 @@ instead of losing it. `ops.email_via_outbox = false` falls back to the old inlin
 
 In-app notifications are delivered inline (a database function, no provider to fail).
 
+## Analytics
+
+`src/lib/analytics/` holds every definition (periods, measures, findings, data checks) as pure,
+unit-tested code. `src/lib/server/analytics.ts` loads the tickets under the caller's row-level
+security, so people only see figures for tickets they can open.
+
+- `GET /api/analytics` returns the page; `/api/analytics/tickets` returns the tickets behind a figure;
+  `/api/analytics/export?format=xlsx|print` builds the workbook and the print-ready report.
+- Dates are IST and weeks run Wednesday to Tuesday. The default period is the last complete month.
+- A ticket still open past its target counts as late. Information-only and imported tickets count
+  as raised but are left out of performance measures.
+
 ## Background work
 
 `src/lib/server/sweeps.ts` (ported from v2's `lib/sweeps`) runs the SLA transitions,
 escalation and the outbox drain. Two drivers, one implementation:
 
-- **Request-driven.** Every open tab polls `GET /api/tickets` and
+- **Request-driven.** Every open tab polls `GET /api/tickets?since=` (changes only, every 60 s) and
   `GET /api/notifications`; those routes schedule a sweep with `after()`. Each job is
   **claimed once per window** through a conditional upsert on `app_settings`
   (`sweep:outbox` every 2 min, `sweep:sla` every 5 min), so of a hundred requests

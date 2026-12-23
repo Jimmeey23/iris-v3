@@ -91,10 +91,10 @@ const RANGES = [
   { value: "all", label: "All time" },
 ] as const;
 
-/** What a download button produces. Excel opens the CSV; PDF is the print view saved as PDF. */
+/** What a download button produces. PDF is the print view saved as PDF. */
 const EXPORTS = [
   { id: "csv", label: "CSV", format: "csv" },
-  { id: "xlsx", label: "Excel", format: "csv" },
+  { id: "xlsx", label: "Excel", format: "xlsx" },
   { id: "pdf", label: "PDF", format: "html" },
   { id: "json", label: "JSON", format: "json" },
   { id: "md", label: "Markdown", format: "md" },

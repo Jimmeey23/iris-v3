@@ -19,6 +19,12 @@ export interface EffectiveAiConfig {
   budgetExceededReason?: string;
 }
 
+/**
+ * Tokens as they count toward the daily limit. Cache reads are billed at about a tenth of the
+ * input rate, so they count a tenth: counting them in full used up the limit after a few reports.
+ */
+export const BILLABLE_TOKENS = "input_tokens + cache_write_tokens + output_tokens + ceil(cache_read_tokens / 10.0)::int";
+
 const ENV_MODEL = (process.env.ANTHROPIC_MODEL ?? "").trim() || "claude-opus-5-5";
 
 const MODEL_ALIASES: Record<string, string> = {
@@ -68,7 +74,7 @@ export async function loadEffectiveAiConfig(client?: PoolClient): Promise<Effect
                     date_trunc('month', now() at time zone 'Asia/Kolkata') at time zone 'Asia/Kolkata' as month_start
            )
            select
-             coalesce(sum(input_tokens + cache_read_tokens + cache_write_tokens + output_tokens) filter (where created_at >= day_start), 0)::bigint as today_tokens,
+             coalesce(sum(${BILLABLE_TOKENS}) filter (where created_at >= day_start), 0)::bigint as today_tokens,
              coalesce(sum(cost_usd), 0)::float8 as month_cost
            from iris.ai_usage, bounds
            where created_at >= month_start`,
