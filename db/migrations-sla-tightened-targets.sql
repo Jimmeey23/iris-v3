@@ -18,11 +18,21 @@
 --             npx tsx scripts/retime-open-sla.mts --apply
 -- ============================================================================
 
+-- Each row changes only while it still holds the previous version's values, so running this
+-- file again never overwrites targets edited in Settings.
 update iris.sla_definitions set response_target_mins = 30,  resolution_target_mins = 480,
-  response_target_days = null, resolution_target_days = null, business_hours_only = false where priority = 'P0';
+  response_target_days = null, resolution_target_days = null, business_hours_only = false where priority = 'P0'
+  and (response_target_mins, resolution_target_mins, business_hours_only) = (60, 1440, false)
+  and response_target_days is not distinct from null and resolution_target_days is not distinct from null;
 update iris.sla_definitions set response_target_mins = 120, resolution_target_mins = 840,
-  response_target_days = null, resolution_target_days = 1, business_hours_only = true where priority = 'P1';
+  response_target_days = null, resolution_target_days = 1, business_hours_only = true where priority = 'P1'
+  and (response_target_mins, resolution_target_mins, business_hours_only) = (240, 720, true)
+  and response_target_days is not distinct from null and resolution_target_days is not distinct from 2;
 update iris.sla_definitions set response_target_mins = 240, resolution_target_mins = 2520,
-  response_target_days = null, resolution_target_days = 3, business_hours_only = true where priority = 'P2';
+  response_target_days = null, resolution_target_days = 3, business_hours_only = true where priority = 'P2'
+  and (response_target_mins, resolution_target_mins, business_hours_only) = (240, 2880, true)
+  and response_target_days is not distinct from 1 and resolution_target_days is not distinct from 5;
 update iris.sla_definitions set response_target_mins = 840, resolution_target_mins = 4200,
-  response_target_days = 1, resolution_target_days = 5, business_hours_only = true where priority = 'P3';
+  response_target_days = 1, resolution_target_days = 5, business_hours_only = true where priority = 'P3'
+  and (response_target_mins, resolution_target_mins, business_hours_only) = (720, 10080, true)
+  and response_target_days is not distinct from 2 and resolution_target_days is not distinct from 10;

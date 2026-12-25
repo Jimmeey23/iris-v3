@@ -1,5 +1,6 @@
 import net from "node:net";
 import tls from "node:tls";
+import { assertStaffRecipient, assertPlainAddress } from "./mail-recipient";
 
 export type MailMessage = {
   to: string;
@@ -184,12 +185,18 @@ async function sendViaSmtp(msg: MailMessage): Promise<MailResult> {
   }
 }
 
+export const PASSWORD_RESET_CATEGORY = "password-reset";
+
 /** Mailtrap Send API first, SMTP as fallback. Throws when nothing worked. */
 export async function sendMail(msg: MailMessage): Promise<MailResult> {
   if (process.env.NOTIFY_DRY_RUN === "1") return { provider: "dry_run", id: `dry_${Date.now()}` };
   // Training sandbox: never let practice tickets email real people.
   const { isSandboxRequest } = await import("./db");
   if (await isSandboxRequest()) return { provider: "dry_run", id: `sandbox_${Date.now()}` };
+  // A reset link goes to the address an admin gave an IRIS login, whatever its domain:
+  // refusing it would lock that person out. Everything else is staff only.
+  if (msg.category === PASSWORD_RESET_CATEGORY) assertPlainAddress(msg.to);
+  else assertStaffRecipient(msg.to);
   const errors: string[] = [];
   if (process.env.MAILTRAP_API_KEY && process.env.MAILTRAP_FROM_EMAIL) {
     try {

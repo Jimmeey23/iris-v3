@@ -12,9 +12,14 @@ curl -s https://<host>/api/health   # signed in as an admin for the full answer
 - `outbox.pending` should hover near 0 and `oldestPending` should be minutes old, not hours.
 - `outbox.failed > 0` means deliveries were parked — see *Mail is not going out*.
 - `lastSweeps.sla` / `lastSweeps.outbox` show when each sweep last ran. Both ride on
-  ordinary requests; if nobody has signed in for a day, only the cron run moves them.
+  ordinary requests; with nobody signed in, the *Background sweep* GitHub workflow (every
+  30 minutes) and the daily Vercel cron move them.
 
 ## Mail is not going out
+
+0. **`Not sent: the recipient is not a staff address`** means the employee's email is outside
+   the staff domains. IRIS never emails members. For a staff member with a personal address,
+   add it to `ALLOWED_EMAILS`.
 
 1. **`/api/health` → `outbox`.** `pending` rows with a fresh `oldestPending` = the
    drain is running and the provider is slow or down. Mail will go out when Mailtrap

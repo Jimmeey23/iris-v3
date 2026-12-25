@@ -1,4 +1,5 @@
 import "server-only";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { Pool, type PoolClient } from "pg";
 
 /**
@@ -91,13 +92,27 @@ async function tokenIsAdmin(token: string): Promise<boolean> {
   return admin;
 }
 
+// On globalThis like the pools: every bundle that loads this module must share it.
+const globalForWork = globalThis as unknown as { irisRealWork?: AsyncLocalStorage<true> };
+const realWork = (globalForWork.irisRealWork ??= new AsyncLocalStorage<true>());
+
+/**
+ * Runs background work for the real workspace. Sweeps ride on whichever request comes in,
+ * and that may be an admin practising in the training sandbox: without this, the sandbox
+ * check would read that admin's cookies and treat real mail as practice mail (marked sent,
+ * never delivered). Inside `fn`, isSandboxRequest() is false and `pool` is the real database.
+ */
+export function runAsRealWorkspace<T>(fn: () => Promise<T>): Promise<T> {
+  return realWork.run(true, fn);
+}
+
 /**
  * True when the current request is an admin working in the training sandbox.
  * False outside a request scope, when no sandbox is configured, or for anyone
  * who is not an admin (whatever cookies they send).
  */
 export async function isSandboxRequest(): Promise<boolean> {
-  if (!sandboxConfigured()) return false;
+  if (!sandboxConfigured() || realWork.getStore()) return false;
   let sandboxOn = false;
   let token: string | undefined;
   try {

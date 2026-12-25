@@ -1,9 +1,10 @@
 import "server-only";
 import { after } from "next/server";
 import type { PoolClient } from "pg";
-import { pool as requestPool, mainPool } from "./db";
+import { pool as requestPool, mainPool, runAsRealWorkspace } from "./db";
 import { sendMail, mailConfigured } from "./mailer";
 import { enqueueEmail, deliverPending } from "./outbox";
+import { isStaffRecipient } from "./mail-recipient";
 import { RULE_EVENT, statusEvent, type NotifyEvent } from "@/lib/iris/notify-events";
 import {
   renderNotificationEmail,
@@ -103,7 +104,9 @@ export async function notifyTicketEventNow(
   actor: NotifyActor = null,
   extra: NotifyExtra = {},
 ) {
-  return deliver(event, ticket, actor, extra).catch((err) => {
+  const run = () => deliver(event, ticket, actor, extra);
+  // Sweep notices are about real tickets, even when a sandbox request drives the sweep.
+  return (extra.background ? runAsRealWorkspace(run) : run()).catch((err) => {
     logFailure(event, ticket.id, err);
     return null;
   });
@@ -244,14 +247,15 @@ async function deliver(
       if (emailOn && r.wantsEmail && r.email) {
         const logId = await claim(client, `${base}:email`, "email", event, t.id, r.userId, r.email, copy.subject);
         if (logId) {
-          if (dry || !mailConfigured()) {
+          const staff = isStaffRecipient(r.email);
+          if (dry || !staff || !mailConfigured()) {
             await finish(
               client,
               `${base}:email`,
               dry ? "dry_run" : "skipped",
               dry ? "dry_run" : null,
               undefined,
-              dry ? undefined : "mail not configured",
+              dry ? undefined : staff ? "mail not configured" : "not a staff address",
             );
             summary.skipped++;
             continue;

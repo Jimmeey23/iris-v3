@@ -3,10 +3,10 @@ import { asSystem, withUser } from "@/lib/server/db";
 import { dbError, requireSession } from "@/lib/server/auth";
 import { enforceRateLimit, userKey } from "@/lib/server/rate-limit";
 import { fetchTicket } from "@/lib/server/tickets";
-import { applyInfoOnlyPolicy } from "@/lib/server/info-only";
+import { INFO_ONLY_TAG, applyInfoOnlyPolicy, releaseInfoOnly } from "@/lib/server/info-only";
+import { slaTargetsFor } from "@/lib/server/sla-targets";
 import { enrichTicket } from "@/lib/server/ai-enrich";
 import { notifyTicketEvent, statusEvent } from "@/lib/server/notify";
-import { computeSlaTargets, type BusinessHoursMap } from "@/lib/iris/sla-calculator";
 
 const STATUSES = ["open", "in_progress", "awaiting_response", "resolved", "closed", "escalated"];
 const PRIORITIES = ["P0", "P1", "P2", "P3"];
@@ -107,7 +107,11 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
   if (b.departmentCode !== undefined) set("department_code", b.departmentCode || null);
   // Linked tickets are stored by their human ticket number (P57-…); tags are free text.
   if (Array.isArray(b.relatedTicketIds)) set("related_ticket_ids", strList(b.relatedTicketIds, 20).filter((x) => /^P57-[A-Z0-9-]{1,20}$/i.test(x)).slice(0, 20));
-  if (Array.isArray(b.tags)) set("tags", strList(b.tags, 30).map((x) => x.slice(0, 60)).slice(0, 30));
+  let tagsAt = -1;
+  if (Array.isArray(b.tags)) {
+    set("tags", strList(b.tags, 30).map((x) => x.slice(0, 60)).filter((x) => x !== INFO_ONLY_TAG));
+    tagsAt = vals.length - 1;
+  }
   if (typeof b.resolutionSummary === "string") set("resolution_summary", b.resolutionSummary.slice(0, 5000));
   if (typeof b.resolution === "string") set("resolution", b.resolution.slice(0, 5000));
   if (typeof b.investigationNotes === "string") set("investigation_notes", b.investigationNotes.slice(0, 10000));
@@ -200,7 +204,10 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
       // Information-only tickets (Hosted Class / Trainer Feedback) have no lifecycle:
       // no reopening, no priority/SLA and no escalation. Recategorising out of the
       // info-only categories (admin) is the way to make one a live ticket again.
-      const infoOnly = Array.isArray(cur.tags) && cur.tags.includes("info-only");
+      const infoOnly = Array.isArray(cur.tags) && cur.tags.includes(INFO_ONLY_TAG);
+      // The tag switches off status, SLA and escalation, so only IRIS sets or removes it:
+      // editing the tag list keeps whatever the ticket had.
+      if (infoOnly && tagsAt >= 0) vals[tagsAt] = [...(vals[tagsAt] as string[]), INFO_ONLY_TAG];
       const recategorising = typeof b.category === "string" && b.category.trim() && b.category.trim() !== cur.category;
       if (
         infoOnly &&
@@ -209,6 +216,10 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
           b.slaStatus !== undefined || b.extendSlaHours !== undefined || b.slaResolutionTarget !== undefined)
       ) {
         throw Object.assign(new Error("This ticket is for information only: it has no status, SLA or escalation to change"), { code: "P0001" });
+      }
+      // More time on a finished ticket would only rewrite whether it met its SLA.
+      if (extendHours > 0 && ["resolved", "closed"].includes(cur.status) && (b.status === undefined || ["resolved", "closed"].includes(b.status))) {
+        throw Object.assign(new Error("This ticket is already resolved, so its SLA can't be extended. Reopen it first."), { code: "P0001" });
       }
       // Resolving needs a resolution summary: sent with this request or already on the ticket.
       // Closing straight from a live status resolves it too, so it needs the same summary.
@@ -229,31 +240,10 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
       // Recompute SLA targets when priority changes (unless admin passed explicit slaResolutionTarget)
       let extended = false;
       if (b.priority && b.priority !== cur.priority && b.slaResolutionTarget === undefined) {
-        const [slaRes, bhRes] = await Promise.all([
-          c.query<{
-            response_target_mins: number;
-            resolution_target_mins: number;
-            response_target_days: number | null;
-            resolution_target_days: number | null;
-            business_hours_only: boolean;
-          }>(
-            "select response_target_mins, resolution_target_mins, response_target_days, resolution_target_days, business_hours_only from sla_definitions where priority = $1 limit 1",
-            [b.priority],
-          ),
-          c.query("select value from app_settings where key = 'sla.business_hours'"),
-        ]);
-        const def = slaRes.rows[0];
-        if (def) {
-          const targets = computeSlaTargets({
-            // Count from the SLA clock start: the reopen, when the ticket was reopened.
-            createdAt: cur.clock_start ? new Date(cur.clock_start) : cur.created_at ? new Date(cur.created_at) : new Date(),
-            responseTargetMins: Number(def.response_target_mins),
-            resolutionTargetMins: Number(def.resolution_target_mins),
-            responseTargetDays: def.response_target_days,
-            resolutionTargetDays: def.resolution_target_days,
-            businessHoursOnly: Boolean(def.business_hours_only),
-            businessHours: (bhRes.rows[0]?.value ?? null) as BusinessHoursMap | null,
-          });
+        // Count from the SLA clock start: the reopen, when the ticket was reopened.
+        const clockStart = cur.clock_start ?? cur.created_at;
+        const targets = await slaTargetsFor(c, b.priority, clockStart ? new Date(clockStart) : new Date());
+        if (targets) {
           // Keep time already granted through approved extension requests.
           const approvedHours = Number(
             (
@@ -318,8 +308,13 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
           .catch(() => {});
       }
 
-      // Recategorised into an info-only subcategory: file it as FYI.
-      if ("category" in prevCategory) await applyInfoOnlyPolicy(c, id);
+      // Recategorised out of the info-only categories: a live ticket again. Recategorised
+      // into one: file it as FYI.
+      const now = (await c.query("select category, subcategory from tickets where id = $1", [id])).rows[0];
+      if (now && (now.category !== cur.category || now.subcategory !== cur.subcategory)) {
+        await releaseInfoOnly(c, id, { reopen: b.status === undefined });
+      }
+      await applyInfoOnlyPolicy(c, id);
       return fetchTicket(c, id);
     });
     if (!ticket) return NextResponse.json({ error: "Not found" }, { status: 404 });

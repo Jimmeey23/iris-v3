@@ -19,11 +19,21 @@ alter table iris.sla_definitions add column if not exists response_target_days i
 alter table iris.sla_definitions add column if not exists resolution_target_days integer
   check (resolution_target_days is null or resolution_target_days > 0);
 
+-- Each row changes only while it still holds the previous version's values, so running this
+-- file again never overwrites targets edited in Settings.
 update iris.sla_definitions set response_target_mins = 15,  resolution_target_mins = 240,
-  response_target_days = null, resolution_target_days = null, business_hours_only = false where priority = 'P0';
+  response_target_days = null, resolution_target_days = null, business_hours_only = false where priority = 'P0'
+  and (response_target_mins, resolution_target_mins, business_hours_only) = (15, 240, false)
+  and response_target_days is not distinct from null and resolution_target_days is not distinct from null;
 update iris.sla_definitions set response_target_mins = 60,  resolution_target_mins = 720,
-  response_target_days = null, resolution_target_days = null, business_hours_only = false where priority = 'P1';
+  response_target_days = null, resolution_target_days = null, business_hours_only = false where priority = 'P1'
+  and (response_target_mins, resolution_target_mins, business_hours_only) = (60, 720, false)
+  and response_target_days is not distinct from null and resolution_target_days is not distinct from null;
 update iris.sla_definitions set response_target_mins = 240,
-  response_target_days = null, resolution_target_days = 2, business_hours_only = true where priority = 'P2';
+  response_target_days = null, resolution_target_days = 2, business_hours_only = true where priority = 'P2'
+  and (response_target_mins, resolution_target_mins, business_hours_only) = (240, 2880, true)
+  and response_target_days is not distinct from null and resolution_target_days is not distinct from null;
 update iris.sla_definitions set
-  response_target_days = 1, resolution_target_days = 5, business_hours_only = true where priority = 'P3';
+  response_target_days = 1, resolution_target_days = 5, business_hours_only = true where priority = 'P3'
+  and (response_target_mins, resolution_target_mins, business_hours_only) = (720, 10080, true)
+  and response_target_days is not distinct from null and resolution_target_days is not distinct from null;
