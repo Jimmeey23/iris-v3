@@ -75,3 +75,12 @@ export function slaView(t: RuleTicket, now = Date.now()): SlaView {
   if (!target) return { kind: "none" };
   return { kind: isAtRisk(t, now) ? "at_risk" : "running", target };
 }
+
+/** Work I own that needs a move from me: not started yet, escalated, or late or close to it. */
+export const waitingOnMe = (t: RuleTicket, employeeId: string, now = Date.now()) =>
+  isOpen(t) && ownedBy(t, employeeId) && (t.status === "open" || isEscalated(t) || isPastSla(t, now) || isAtRisk(t, now));
+
+/** Where a piece of feedback stands: shared with its owners, read by someone, or done with. */
+export type FeedbackState = "shared" | "read" | "done";
+export const feedbackState = (receipts: Array<{ doneAt: string | null }>): FeedbackState =>
+  receipts.some((r) => r.doneAt) ? "done" : receipts.length ? "read" : "shared";

@@ -7,6 +7,7 @@ import { ConversationState, createInitialState } from "./conversation-engine";
 export type ViewName =
   | "overview"
   | "report"
+  | "feedback"
   | "ai_assistant"
   | "all_tickets"
   | "my_tickets"

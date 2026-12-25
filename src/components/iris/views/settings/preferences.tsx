@@ -19,11 +19,13 @@ import { useS, SettingsCard, Field, NativeSelect } from "@/components/iris/views
 
 const LANDING_VIEWS: Array<{ value: ViewName; label: string }> = [
   { value: "overview", label: "Overview Dashboard" },
-  { value: "ai_assistant", label: "AI Assistant / Intake" },
-  { value: "my_tickets", label: "My Tickets" },
-  { value: "all_tickets", label: "All Tickets" },
-  { value: "department_queue", label: "Department Queue" },
-  { value: "escalations", label: "Escalations" },
+  { value: "report", label: "Report an issue" },
+  { value: "ai_assistant", label: "Ask IRIS" },
+  { value: "my_tickets", label: "My work" },
+  { value: "all_tickets", label: "All tickets" },
+  { value: "department_queue", label: "My department" },
+  { value: "escalations", label: "Escalated or late" },
+  { value: "feedback", label: "Feedback" },
   { value: "templates", label: "Ticket Templates" },
   { value: "momence", label: "Momence Directory" },
   { value: "analytics", label: "Analytics" },

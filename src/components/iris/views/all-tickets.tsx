@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useAppStore } from "@/lib/iris/store";
-import { isAtRisk, isEscalated, isOpen, isPastSla, needsEscalationView, ownedBy, reportedBy } from "@/lib/iris/ticket-rules";
+import { isAtRisk, isEscalated, isInfoOnly, isOpen, isPastSla, needsEscalationView, ownedBy, reportedBy, waitingOnMe } from "@/lib/iris/ticket-rules";
 import { ALL_TICKETS, isMine, getAssignee, getStudio, getDepartment, Ticket } from "@/lib/iris/sample-tickets";
 import { STUDIOS, DEPARTMENTS, EMPLOYEES, EMPLOYEE_MAP, Priority } from "@/lib/iris/types";
 import { PriorityBadge, StatusBadge, SLABadge, StudioBadge } from "../badges";
@@ -165,11 +165,12 @@ export function AllTicketsView({ filterMode = "all" }: { filterMode?: "all" | "m
   };
 
   // My Tickets opens on what you own, which is what the menu badge counts.
-  const [relation, setRelation] = React.useState<"owned" | "reported">("owned");
+  const [relation, setRelation] = React.useState<"waiting" | "owned" | "reported">("owned");
   const myDepartment = currentUser.departmentCode || EMPLOYEE_MAP[currentUser.id]?.departmentCode || null;
   const base = React.useMemo(() => {
-    let r = [...ALL_TICKETS];
-    if (filterMode === "my") r = r.filter((t) => (relation === "owned" ? ownedBy : reportedBy)(t, currentUser.id));
+    // Feedback is read on its own screen: it is not work, so it never fills a ticket list.
+    let r = ALL_TICKETS.filter((t) => !isInfoOnly(t));
+    if (filterMode === "my") r = r.filter((t) => ({ waiting: waitingOnMe, owned: ownedBy, reported: reportedBy })[relation](t, currentUser.id));
     else if (filterMode === "escalations") r = r.filter((t) => needsEscalationView(t));
     else if (filterMode === "department") {
       // Every ticket routed to the signed-in user's department, or owned by anyone in it.
@@ -237,7 +238,7 @@ export function AllTicketsView({ filterMode = "all" }: { filterMode?: "all" | "m
   // key: workspace state (status, owners, drafts) must reset when moving between tickets.
   if (selectedTicket) return <TicketWorkspace key={selectedTicket.id} ticket={selectedTicket} />;
 
-  const titles: Record<string, string> = { all: "All Tickets", my: "My Tickets", department: myDepartment ? `${DEPARTMENTS.find((d) => d.code === myDepartment)?.name ?? myDepartment} Queue` : "Department Queue", escalations: "Escalated or past SLA" };
+  const titles: Record<string, string> = { all: "All tickets", my: "My work", department: myDepartment ? `${DEPARTMENTS.find((d) => d.code === myDepartment)?.name ?? myDepartment}` : "My department", escalations: "Escalated or late" };
   const filtersActive = quick.size > 0 || ticketFilters.priority.length + ticketFilters.status.length + ticketFilters.studio.length + ticketFilters.department.length + ticketFilters.slaStatus.length > 0 || Boolean(ticketFilters.search);
   const breached = tickets.filter((t) => isPastSla(t)).length;
   const unassigned = tickets.filter((t) => !t.assigneeId).length;
@@ -257,7 +258,7 @@ export function AllTicketsView({ filterMode = "all" }: { filterMode?: "all" | "m
         <div className="flex items-center gap-2 flex-wrap">
         {filterMode === "my" && (
           <div className="flex items-center bg-muted/60 rounded-lg p-0.5" role="tablist" aria-label="Your part in the ticket">
-            {([["owned", "Owned by me"], ["reported", "Reported by me"]] as const).map(([id, label]) => (
+            {([["owned", "Owned by me"], ["waiting", "Waiting on me"], ["reported", "Reported by me"]] as const).map(([id, label]) => (
               <button key={id} role="tab" aria-selected={relation === id} onClick={() => setRelation(id)}
                 className={cn("px-3 h-7 rounded-md text-[12px] font-medium transition-colors", relation === id ? "bg-background shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground")}>
                 {label}

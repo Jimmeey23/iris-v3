@@ -8,6 +8,7 @@ import type { ViewName } from "./store";
 export const VIEW_PATH: Record<ViewName, string> = {
   overview: "/dashboard",
   report: "/report",
+  feedback: "/feedback",
   ai_assistant: "/ai",
   all_tickets: "/tickets",
   my_tickets: "/my-tickets",
