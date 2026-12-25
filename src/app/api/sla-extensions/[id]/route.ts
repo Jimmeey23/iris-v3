@@ -24,8 +24,8 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/sla-ext
     const out = await asSystem(async (c) => {
       const r = (
         await c.query(
-          `select r.*, t.title, t.category from sla_extension_requests r join tickets t on t.id = r.ticket_id
-            where r.id = $1 for update of r`,
+          `select r.*, t.title, t.category, t.status as ticket_status from sla_extension_requests r join tickets t on t.id = r.ticket_id
+            where r.id = $1 for update of r, t`,
           [id],
         )
       ).rows[0];
@@ -39,6 +39,11 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/sla-ext
         throw Object.assign(new Error("You can't approve your own request"), { code: "42501" });
       }
       if (r.status !== "pending") throw Object.assign(new Error(`This request was already ${r.status}`), { code: "P0001" });
+
+      // More time on a finished ticket would only rewrite whether it met its SLA.
+      if (decision === "approved" && ["resolved", "closed"].includes(r.ticket_status)) {
+        throw Object.assign(new Error("This ticket is already resolved, so its SLA can't be extended. Decline the request instead."), { code: "P0001" });
+      }
 
       const deciderName =
         ((await c.query("select name from employees where id = $1", [session.employee_id])).rows[0]?.name as string | undefined) ??

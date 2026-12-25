@@ -1,7 +1,8 @@
 import "server-only";
 import type { PoolClient } from "pg";
-import { isSandboxRequest, mainPool as pool } from "./db";
+import { isSandboxRequest, mainPool as pool, runAsRealWorkspace } from "./db";
 import { sendMail, mailConfigured } from "./mailer";
+import { assertStaffRecipient } from "./mail-recipient";
 import {
   OUTBOX_MAX_ATTEMPTS,
   OUTBOX_STUCK_MS,
@@ -49,6 +50,7 @@ export async function enqueueEmail(msg: OutboxMail, opts: EnqueueOptions = {}): 
   // Training sandbox: never queue real mail. The outbox lives in the real database
   // (so sweeps always drain production's), and sandbox people may have real addresses.
   if (await isSandboxRequest()) return "sandbox-skipped";
+  assertStaffRecipient(msg.to);
   const { rows } = await pool.query<{ id: string }>(
     `insert into iris.outbox (kind, status, payload, email_log_id)
      values ('email', 'pending', $1::jsonb, $2)
@@ -140,7 +142,12 @@ async function handleSendFailure(client: PoolClient, job: { id: string; email_lo
  * Drain due rows. `limit` keeps the batch small when riding on a user's request;
  * the cron route is what clears a genuine backlog with a larger budget.
  */
-export async function deliverPending({ limit = 10 }: { limit?: number } = {}): Promise<DeliverSummary> {
+export function deliverPending(opts: { limit?: number } = {}): Promise<DeliverSummary> {
+  // The outbox only ever holds real mail, whoever's request drains it.
+  return runAsRealWorkspace(() => drain(opts));
+}
+
+async function drain({ limit = 10 }: { limit?: number }): Promise<DeliverSummary> {
   const now = new Date();
   const released = await releaseStuck(now);
   const summary: DeliverSummary = { processed: 0, succeeded: 0, retrying: 0, failed: 0, released };

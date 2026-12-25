@@ -1,9 +1,10 @@
-import { applyInfoOnlyPolicy } from "@/lib/server/info-only";
+import { applyInfoOnlyPolicy, releaseInfoOnly } from "@/lib/server/info-only";
 import { NextResponse, type NextRequest } from "next/server";
 import { withUser } from "@/lib/server/db";
 import { dbError, requireSession } from "@/lib/server/auth";
 import { enrichTicket } from "@/lib/server/ai-enrich";
 import { fetchTicket } from "@/lib/server/tickets";
+import { notifyTicketEvent } from "@/lib/server/notify";
 import { RateLimitError, enforceRateLimit, userKey } from "@/lib/server/rate-limit";
 
 export const dynamic = "force-dynamic";
@@ -26,6 +27,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/tickets
     return NextResponse.json({ error: "action must be accept, dismiss or refresh" }, { status: 400 });
   }
 
+  let released = false;
   try {
     // Visibility check through RLS before anything runs as the system role.
     const visible = await withUser(session.user_id, async (c) =>
@@ -48,6 +50,8 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/tickets
       await withUser(session.user_id, async (c) => {
         if (action === "accept") {
           await c.query("update iris.tickets set category = $2, subcategory = $3 where id = $1", [id, s.category, s.subcategory]);
+          // Moving out of them makes it a live ticket again.
+          released = await releaseInfoOnly(c, id);
           // Moving into Hosted Class / Trainer Feedback files it as information only.
           await applyInfoOnlyPolicy(c, id);
         }
@@ -65,6 +69,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/tickets
       });
     }
     const ticket = await withUser(session.user_id, (c) => fetchTicket(c, id));
+    if (released && ticket) notifyTicketEvent("status_reopened", ticket, session, { previousStatus: "closed" });
     return NextResponse.json({ ticket });
   } catch (err) {
     return dbError(err);

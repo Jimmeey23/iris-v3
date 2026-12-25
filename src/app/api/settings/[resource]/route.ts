@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { withUser } from "@/lib/server/db";
 import { clearSessionCache, dbError, requireSession } from "@/lib/server/auth";
 import { RESOURCES, coerce } from "@/lib/server/settings-resources";
+import { isStaffRecipient } from "@/lib/server/mail-recipient";
 
 type Ctx = RouteContext<"/api/settings/[resource]">;
 
@@ -22,6 +23,12 @@ function pick(r: (typeof RESOURCES)[string], body: Record<string, unknown>) {
     if (col in body) { cols.push(col); vals.push(coerce(type, body[col])); }
   }
   return { cols, vals };
+}
+
+/** Ticket mail goes to this address, so it has to be a staff one. */
+function badEmployeeEmail(r: (typeof RESOURCES)[string], body: Record<string, unknown>) {
+  if (r.table !== "employees" || !("email" in body) || isStaffRecipient(String(body.email ?? "").trim())) return null;
+  return NextResponse.json({ error: "Use a staff email address. IRIS only emails staff, never members." }, { status: 400 });
 }
 
 export async function POST(request: NextRequest, ctx: Ctx) {
@@ -45,6 +52,8 @@ export async function POST(request: NextRequest, ctx: Ctx) {
     for (const k of r.required ?? []) {
       if (body[k] === undefined || body[k] === "") return NextResponse.json({ error: `${k.replace(/_/g, " ")} is required` }, { status: 400 });
     }
+    const bad = badEmployeeEmail(r, body);
+    if (bad) return bad;
     const { cols, vals } = pick(r, body);
     if (r.makeId) { cols.push("id"); vals.push(r.makeId(body)); }
     const row = await withUser(s.session.user_id, async (c) => {
@@ -109,6 +118,8 @@ export async function PATCH(request: NextRequest, ctx: Ctx) {
       return NextResponse.json({ row });
     }
     const { r } = s;
+    const bad = badEmployeeEmail(r, body.changes);
+    if (bad) return bad;
     const { cols, vals } = pick(r, body.changes);
     if (!cols.length) return NextResponse.json({ error: "Nothing to update" }, { status: 400 });
     const sets = cols.map((col, i) => `${col} = $${i + 1}${r.columns[col] === "json" ? "::jsonb" : ""}`);

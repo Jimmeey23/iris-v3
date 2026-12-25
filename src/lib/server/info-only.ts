@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { slaTargetsFor } from "./sla-targets";
 
 /**
  * Subcategories that are for information only: the owners are told, but there is
@@ -6,6 +7,9 @@ import type { PoolClient } from "pg";
  * trainer no-show that cancelled a class.
  */
 export const INFO_ONLY_SUBCATEGORIES = ["Hosted Class Feedback"] as const;
+
+/** Marks a ticket as information only. Set and removed by IRIS, never by hand. */
+export const INFO_ONLY_TAG = "info-only";
 
 /** Whole categories that are for information only. */
 export const INFO_ONLY_CATEGORIES = ["Trainer Feedback"] as const;
@@ -22,12 +26,17 @@ const CANCELLED_PATTERN = "class (was |got |had to be )?cancel";
  * Safety always wins over the information-only rule: a P0, or a report that describes an
  * injury, harassment or unsafe contact, stays open with an SLA and escalation however it is
  * filed. Answers and names that only mention the topic ("Injury: No injury", the subcategory
- * "Injury Prevention and Safety") are removed before matching.
+ * "Injury Prevention and Safety") are removed before matching, and so is an old injury that
+ * is only mentioned ("handled my old knee injury well") unless it was made worse.
+ *
+ * Used by both JavaScript and Postgres, whose word-boundary escapes differ (\b / \y), so
+ * near-misses are excluded with lookaheads, which both understand. When in doubt this errs
+ * towards "safety": a false alarm costs a look, a miss leaves an injury untracked.
  */
 export const SAFETY_PATTERN =
-  "injur|bleed|fractur|sprain|unconscious|faint(ed|ing)|collaps|ambulance|hospital|harass|molest|assault|grop|abus(e|ed|ive)|inappropriate(ly)? (touch|contact|comment|behaviou?r)|touched (me|her|him|them) inappropriately|unsafe|felt violated|threaten(ed|ing) (me|her|him|them|staff|a member)";
+  "injur|bleed|fractur|sprain|unconscious|faint(ed|ing)|collaps(?!(e|ed|es|ing) (the|her|his|their|our|both) (whole |entire |last |first )?(routine|sequence|choreo|set|section|flow|warm|series|format|block|combo))|ambulance|hospital(?!ity)|harass|molest|assault|grop|abus(e|ed|ive)|inappropriate(ly)? (touch|contact|comment|behaviou?r)|touched (me|her|him|them) inappropriately|unsafe|aggravat|flar(e|ed|ing) up|made [a-z ]{0,40}worse|felt violated|threaten(ed|ing) (me|her|him|them|staff|a member)";
 export const SAFETY_IGNORE =
-  "injury prevention( and safety)?|injury[ -]?friendly|(no|not|without|nobody|never|wasn.?t|isn.?t|none)( one| any| been| was| were)? (injur[a-z]*|hurt)|injury: *(no injury|none|don.?t know)|threatening to leave";
+  "injury prevention( and safety)?|injury[ -]?friendly|(old|past|previous|prior|existing|pre-?existing|chronic|long[ -]?term) ((knee|back|shoulder|ankle|hip|neck|wrist|elbow|foot|spine|spinal|hamstring|sports?) )?injur(y|ies)|(no|not|without|nobody|never|wasn.?t|isn.?t|none)( one| any| been| was| were)? (injur[a-z]*|hurt)|injury: *(no injury|none|don.?t know)|threatening to leave";
 
 export function isSafetyReport(text: string, priority?: string | null): boolean {
   if (priority === "P0") return true;
@@ -100,6 +109,38 @@ export async function applyInfoOnlyPolicy(c: PoolClient, ticketId: string): Prom
       ticketId,
       `${moved.rowCount ? "Recategorised to Brand Feedback › Hosted Class Feedback and filed" : "Filed"} as information only: no resolution or SLA needed`,
     ],
+  );
+  return true;
+}
+
+/**
+ * The reverse of applyInfoOnlyPolicy, for a ticket recategorised OUT of an information-only
+ * category: it becomes a normal, live ticket again. Removes the `info-only` tag and the filing
+ * note, and (unless the same edit set a status) reopens it with SLA targets counted from now.
+ * Decided on the category alone: that is what the person changed.
+ * Returns true when the ticket was released. Expects `search_path` to include `iris`.
+ */
+export async function releaseInfoOnly(c: PoolClient, ticketId: string, { reopen = true }: { reopen?: boolean } = {}): Promise<boolean> {
+  const t = (await c.query("select category, subcategory, priority, tags from tickets where id = $1 for update", [ticketId])).rows[0];
+  if (!t || !(t.tags ?? []).includes(INFO_ONLY_TAG) || isInfoOnlySubcategory(t.subcategory, t.category)) return false;
+  const targets = reopen ? await slaTargetsFor(c, t.priority, new Date()) : null;
+  await c.query(
+    `update tickets
+        set tags = array_remove(tags, $2),
+            collected_info = coalesce(collected_info, '{}'::jsonb) - 'infoOnly',
+            resolution = nullif(resolution, $3),
+            resolution_summary = nullif(resolution_summary, $3),
+            status = case when $4 then 'open' else status end,
+            resolved_at = case when $4 then null else resolved_at end,
+            sla_response_target = coalesce($5::timestamptz, sla_response_target),
+            sla_resolution_target = coalesce($6::timestamptz, sla_resolution_target)
+      where id = $1`,
+    [ticketId, INFO_ONLY_TAG, NOTE, reopen, targets?.slaResponseTarget ?? null, targets?.slaResolutionTarget ?? null],
+  );
+  await c.query(
+    `insert into ticket_activities (ticket_id, activity_type, description, actor_name)
+     values ($1, 'status_changed', $2, 'IRIS')`,
+    [ticketId, `Recategorised: no longer information only${reopen ? ", reopened with a new SLA" : ""}`],
   );
   return true;
 }

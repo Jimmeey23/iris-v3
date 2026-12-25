@@ -1,6 +1,6 @@
 import "server-only";
 import { after } from "next/server";
-import { mainPool as pool } from "./db";
+import { mainPool as pool, runAsRealWorkspace } from "./db";
 import { notifyTicketEventNow } from "./notify";
 import { deliverPending } from "./outbox";
 import { sendWeeklyDigests } from "./weekly-digest";
@@ -119,7 +119,12 @@ export function sweepAfterResponse(): void {
  * Everything that is due, as far as its own window allows. Safe to call from any request.
  * `ops.sweeps_enabled` (app_settings) turns the whole thing off for emergencies.
  */
-export async function runDueWork(): Promise<{ ran: SweepJob[] }> {
+export function runDueWork(): Promise<{ ran: SweepJob[] }> {
+  // The request this rides on may be a sandbox one; the work never is.
+  return runAsRealWorkspace(dueWork);
+}
+
+async function dueWork(): Promise<{ ran: SweepJob[] }> {
   const ran: SweepJob[] = [];
   const enabled = (await pool.query<{ value: unknown }>("select value from iris.app_settings where key = 'ops.sweeps_enabled'")).rows[0];
   if (enabled && enabled.value === false) return { ran };

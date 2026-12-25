@@ -78,6 +78,17 @@ jobs:
             psql "$PGURL" -v ON_ERROR_STOP=1 -q -f "$f"
           done
 
+      # "Applies cleanly" is not enough: file-name order once let old trigger functions
+      # replace newer fixes. Check what the final functions do, and that re-applying the
+      # folder keeps SLA targets edited in Settings.
+      - name: Final trigger functions behave, and edited settings survive a re-run
+        run: |
+          export PGURL="postgresql://postgres:postgres@localhost:5432/iris_ci"
+          psql "$PGURL" -v ON_ERROR_STOP=1 -q -f scripts/db/check-final-functions.sql
+          psql "$PGURL" -v ON_ERROR_STOP=1 -q -c "update iris.sla_definitions set resolution_target_mins = 999 where priority = 'P1'"
+          for f in db/migrations-*.sql; do psql "$PGURL" -v ON_ERROR_STOP=1 -q -f "$f"; done
+          psql "$PGURL" -v ON_ERROR_STOP=1 -tAc "select resolution_target_mins from iris.sla_definitions where priority = 'P1'" | grep -qx 999
+
       - name: Ported reliability objects exist
         run: |
           export PGURL="postgresql://postgres:postgres@localhost:5432/iris_ci"

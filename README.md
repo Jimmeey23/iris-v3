@@ -44,8 +44,9 @@ for f in db/migrations-*.sql; do psql "$NEON_DATABASE_URL" -f "$f"; done
 bun run dev                     # first free port at or above 3000
 ```
 
-All `db/migrations-*.sql` files are additive and idempotent — re-running them is safe
-and CI does exactly that.
+All `db/migrations-*.sql` files are additive and idempotent; CI applies the folder
+repeatedly. `migrations-zz-final-functions.sql` must stay last: it holds the final version
+of every SLA/recurrence function that several files define.
 
 ## Database
 
@@ -61,9 +62,15 @@ small, ordered, additive SQL files. Two properties the app depends on:
 
 ### Applying migrations on a live deployment
 
+Apply only the files that are new since the last deploy:
+
 ```bash
-for f in db/migrations-*.sql; do psql "$NEON_DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"; done
+psql "$NEON_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations-<new>.sql
 ```
+
+Don't loop over the whole folder on a live database: older versions of the SLA functions
+are active until the last file has run. If you ever have to, finish with
+`db/migrations-zz-final-functions.sql`.
 
 ## Notifications and the outbox
 
@@ -105,8 +112,10 @@ escalation and the outbox drain. Two drivers, one implementation:
   instances. A 60 s in-process gate keeps a warm instance from asking more often.
 - **Cron backstop.** `GET /api/cron/outbox` (with `Authorization: Bearer $CRON_SECRET`)
   runs the SLA sweep + escalation + a larger drain + rate-limit cleanup for days when
-  nobody signs in. `vercel.json` schedules it on Vercel; self-hosted, a system crontab
-  line does the same job:
+  nobody signs in. `vercel.json` runs it once a day; `.github/workflows/background-sweep.yml`
+  runs it every 5 minutes, so breaches and escalations move at night too. The workflow needs
+  the repository secrets `IRIS_APP_URL` and `CRON_SECRET`. Self-hosted, a system crontab line
+  does the same job:
 
   ```cron
   */10 * * * * curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://iris.example.com/api/cron/outbox

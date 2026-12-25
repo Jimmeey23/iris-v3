@@ -1,0 +1,41 @@
+name: Background sweep
+
+# Moves SLA breaches, escalations and queued email forward every 5 minutes, day and night.
+# In the app this work rides on open browser tabs; the Vercel cron runs only once a day.
+#
+# Needs two repository secrets (Settings > Secrets and variables > Actions):
+#   IRIS_APP_URL  the address staff sign in on, e.g. https://iris.example.com
+#   CRON_SECRET   the same value the app has
+# Until both are set each run ends with a notice and does nothing.
+# GitHub may start scheduled runs late, and pauses them after 60 days without repo activity.
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: background-sweep
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Run the sweep
+        env:
+          APP_URL: ${{ secrets.IRIS_APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "::notice::IRIS_APP_URL and CRON_SECRET are not both set, so nothing was run."
+            exit 0
+          fi
+          # Logs of a public repository are public: print the status only, never the body.
+          status=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 120 \
+            -H "Authorization: Bearer $CRON_SECRET" "${APP_URL%/}/api/cron/outbox")
+          echo "Sweep answered $status"
+          [ "$status" = "200" ]

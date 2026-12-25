@@ -1,6 +1,7 @@
 import "server-only";
 import type { PoolClient } from "pg";
 import { mainPool as pool, withUserMain as withUser } from "./db";
+import { isStaffRecipient } from "./mail-recipient";
 import { enqueueEmail } from "./outbox";
 import { mailConfigured } from "./mail-core";
 import { runHealthChecks } from "./health-checks";
@@ -211,6 +212,7 @@ export async function sendWeeklyDigests({ force = false, onlyUserId }: { force?:
   let queued = 0;
   for (const r of await digestRecipients()) {
     if (onlyUserId && r.user_id !== onlyUserId) continue;
+    if (!isStaffRecipient(r.email)) continue;
     // A forced (test) send gets its own key, so it never blocks the real Monday digest.
     const key = `digest:${week}:${r.user_id}${force ? `:test:${Date.now()}` : ""}`;
     const claimed = await pool.query(
