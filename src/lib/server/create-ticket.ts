@@ -1,9 +1,10 @@
 import "server-only";
 import type { PoolClient } from "pg";
-import { applyInfoOnlyPolicy } from "./info-only";
+import type { IntakeRouting } from "@/lib/iris/store";
+import { applyInfoOnlyPolicy, isInfoOnlySubcategory } from "./info-only";
 import { slaTargetsFor } from "./sla-targets";
 import { evaluateRoutingRules, selectBestAssignee, type AssignableEmployee, type RoutingRuleRow } from "@/lib/iris/routing-engine";
-import { decideOwnership, policyCollectedInfo, type AiRouting } from "@/lib/iris/ownership-policy";
+import { decideOwnership, policyCollectedInfo, type AiRouting, type PolicyDecision } from "@/lib/iris/ownership-policy";
 import { planReroute, type RerouteResult } from "@/lib/iris/reroute";
 
 /**
@@ -67,7 +68,12 @@ export type RoutedTicket = {
   assigneeIds: string[];
   /** Private routing facts merged into collected_info. */
   info: Record<string, unknown>;
+  /** Why this owner, for the preview shown while reporting. */
+  ownerSource: OwnerSource | null;
+  policy: PolicyDecision | null;
+  routedByRule: string | null;
 };
+type OwnerSource = "policy" | "ai" | "workload" | "head";
 
 async function routingSettings(c: PoolClient) {
   const { rows } = await c.query<{ key: string; value: unknown }>(
@@ -99,7 +105,7 @@ async function ownerInDepartment(
   c: PoolClient,
   i: { departmentCode: string; studioCode: string | null; suggestedOwnerId?: string | null },
   flags: RoutingSettings["flags"],
-): Promise<string | null> {
+): Promise<{ id: string; source: OwnerSource } | null> {
   const employees = (
     await c.query<AssignableEmployee>(
       `select id, name, department_code, studio_codes, availability, workload, max_workload, escalation_order, is_active
@@ -107,19 +113,18 @@ async function ownerInDepartment(
     )
   ).rows;
   if (i.suggestedOwnerId && employees.some((e) => e.id === i.suggestedOwnerId && e.department_code === i.departmentCode)) {
-    return i.suggestedOwnerId;
+    return { id: i.suggestedOwnerId, source: "ai" };
   }
   if (!flags.autoAssign) return null;
   const best = selectBestAssignee(employees, { departmentCode: i.departmentCode, studioCode: i.studioCode, flags });
-  if (best) return best;
-  return (
-    (
-      await c.query<{ id: string }>(
-        "select h.id from departments d join employees h on h.id = d.head_employee_id and h.is_active where d.code = $1",
-        [i.departmentCode],
-      )
-    ).rows[0]?.id ?? null
-  );
+  if (best) return { id: best, source: "workload" };
+  const head = (
+    await c.query<{ id: string }>(
+      "select h.id from departments d join employees h on h.id = d.head_employee_id and h.is_active where d.code = $1",
+      [i.departmentCode],
+    )
+  ).rows[0]?.id;
+  return head ? { id: head, source: "head" } : null;
 }
 
 /** Department, priority, owners and escalation chain for a new ticket. Writes nothing. */
@@ -156,12 +161,14 @@ export async function routeTicket(c: PoolClient, t: NewTicket, given?: RoutingSe
   let assigneeIds = t.assigneeIds ?? [];
   let departmentCodes = t.departmentCodes ?? [];
   const info: Record<string, unknown> = {};
+  let ownerSource: OwnerSource | null = null;
+  let policy: PolicyDecision | null = null;
   if (t.manualRouting) {
     assigneeId ??= assigneeIds[0] ?? null;
     info._routing = { decided_by: "manual", department: departmentCode, owner: assigneeId };
     if (departmentCode) departmentCodes = [...new Set([departmentCode, ...departmentCodes])];
   } else if (!t.overrideOwners) {
-    const policy = decideOwnership(
+    policy = decideOwnership(
       {
         category: t.category, subcategory: t.subcategory, title: t.title, description: t.description,
         studioCode: t.studioCode, studioCity: city, reporterEmployeeId: t.reporterEmployeeId, departmentCode,
@@ -170,6 +177,7 @@ export async function routeTicket(c: PoolClient, t: NewTicket, given?: RoutingSe
       t.aiRouting,
     );
     if (policy) {
+      ownerSource = "policy";
       assigneeId = policy.assigneeId;
       assigneeIds = policy.ownerIds;
       departmentCodes = [...new Set([...policy.departmentCodes, ...departmentCodes])];
@@ -180,12 +188,51 @@ export async function routeTicket(c: PoolClient, t: NewTicket, given?: RoutingSe
 
   // 3. No rule named anyone: someone in the department.
   if (!assigneeId && !assigneeIds.length && departmentCode) {
-    assigneeId = await ownerInDepartment(c, { departmentCode, studioCode: t.studioCode, suggestedOwnerId: t.suggestedOwnerId }, settings.flags);
+    const picked = await ownerInDepartment(c, { departmentCode, studioCode: t.studioCode, suggestedOwnerId: t.suggestedOwnerId }, settings.flags);
+    assigneeId = picked?.id ?? null;
+    ownerSource = picked?.source ?? null;
   }
 
   if (routed.matchedRule) info._routed_by_rule = routed.matchedRule.name;
   if (settings.flags.requireAcknowledgment && (assigneeId || assigneeIds.length)) info._requires_acknowledgment = true;
-  return { priority, departmentCode, departmentCodes, assigneeId, assigneeIds, info };
+  return { priority, departmentCode, departmentCodes, assigneeId, assigneeIds, info, ownerSource, policy, routedByRule: routed.matchedRule?.name ?? null };
+}
+
+/**
+ * Who a report would go to and when it would be due, worked out exactly as filing it would.
+ * Shown to the reporter before they file.
+ */
+export async function previewRouting(c: PoolClient, t: NewTicket): Promise<IntakeRouting & { priority: TicketPriority }> {
+  const r = await routeTicket(c, t);
+  const owner = r.assigneeId ?? r.assigneeIds[0] ?? null;
+  const names = (
+    await c.query<{ department: string | null; owner: string | null }>(
+      "select (select name from departments where code = $1) as department, (select name from employees where id = $2) as owner",
+      [r.departmentCode, owner],
+    )
+  ).rows[0];
+  const infoOnly = isInfoOnlySubcategory(t.subcategory, t.category, `${t.title} ${t.description}`, r.priority);
+  const targets = infoOnly ? null : await slaTargetsFor(c, r.priority, new Date());
+  return {
+    priority: r.priority,
+    infoOnly,
+    departmentCode: r.departmentCode,
+    departmentName: names?.department ?? r.departmentCode,
+    owner: owner ? { id: owner, name: names?.owner ?? owner, source: r.ownerSource ?? "workload" } : null,
+    sla: targets
+      ? {
+          priority: r.priority,
+          slaResponseTarget: new Date(targets.slaResponseTarget).toISOString(),
+          slaResolutionTarget: new Date(targets.slaResolutionTarget).toISOString(),
+        }
+      : null,
+    routedByRule: r.routedByRule,
+    ownershipRule: r.policy?.label ?? null,
+    ruleId: r.policy?.rule ?? null,
+    alsoRuleIds: r.policy?.alsoRules ?? [],
+    departmentCodes: r.departmentCodes.length ? r.departmentCodes : r.departmentCode ? [r.departmentCode] : [],
+    decidedBy: r.policy?.decidedBy ?? null,
+  };
 }
 
 /** Routes and files a ticket. Returns its id; the caller sends notices once the transaction commits. */
@@ -313,7 +360,7 @@ async function handToDepartment(c: PoolClient, id: string, departmentCode: strin
   ).rows[0];
   if (!t || ["resolved", "closed"].includes(t.status) || t.metadata?.lock_assignment || t.owner_department === departmentCode) return;
   const settings = await routingSettings(c);
-  const owner = await ownerInDepartment(c, { departmentCode, studioCode: t.studio_code }, settings.flags);
+  const owner = (await ownerInDepartment(c, { departmentCode, studioCode: t.studio_code }, settings.flags))?.id;
   if (!owner) return;
   await c.query(
     `update tickets

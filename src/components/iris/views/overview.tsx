@@ -21,7 +21,7 @@ import { cn } from "@/lib/utils";
 import {
   Ticket as TicketIcon, AlertTriangle, Clock, CheckCircle2, TrendingUp,
   Activity, Building2, Sparkles, ArrowRight, Brain, Timer, Target, Flame, ChevronRight,
-  Layers, Gauge, Users, Star, Zap, Shield, Cpu, Radio,
+  Layers, Gauge, Users, Star, Zap, Shield, Cpu, Radio, SquarePen,
 } from "lucide-react";
 import {
   AreaChart, Area, BarChart, Bar, PieChart, Pie, Cell,
@@ -214,6 +214,7 @@ export function OverviewView() {
   }, [dataVersion, now, live.trend]);
 
   const nav = [
+    { icon: SquarePen, label: "Report an issue", view: "report" as const },
     { icon: Sparkles, label: "Ask IRIS", view: "ai_assistant" as const },
     { icon: TicketIcon, label: "Open tickets", view: "all_tickets" as const },
     { icon: BarChart3, label: "Analytics", view: "analytics" as const },

@@ -295,14 +295,7 @@ export function MomenceView() {
   }, [selectedMember, dataVersion]);
 
   const startTicketForMember = (m: LiveMemberSummary) => {
-    const addAIMessage = useAppStore.getState().addAIMessage;
-    addAIMessage({
-      id: `momence_${Date.now()}`,
-      role: "assistant",
-      content: `Ready to file an issue for **${m.name}** (Momence ID \`${m.id}\`, ${REGION_NAME[m.region]}${m.email ? `, ${m.email}` : ""}). Describe what happened and I'll pre-fill the ticket.`,
-      timestamp: new Date().toISOString(),
-    });
-    setCurrentView("ai_assistant");
+    useAppStore.getState().startReport({ text: "", member: { id: m.id, name: m.name } });
   };
 
   return (

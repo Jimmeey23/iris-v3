@@ -54,6 +54,8 @@ export function RouteSync() {
   // State -> URL.
   React.useEffect(() => {
     if (!ready.current || pendingTicket.current) return;
+    // The link just opened another view: wait for that render instead of writing the old view over the URL.
+    if (useAppStore.getState().currentView !== currentView) return;
     const t = selectedTicketId ? ALL_TICKETS.find((x) => x.id === selectedTicketId) : null;
     const target = pathFor(currentView, t ? t.ticketId || t.id : null);
     const here = window.location.pathname;

@@ -55,17 +55,17 @@ const STEPS: Step[] = [
   },
   {
     id: "open-ai",
-    target: "nav-ai_assistant",
+    target: "nav-report",
     title: "Report an issue",
-    body: "Every new issue starts in AI Assistant.",
-    task: { kind: "view", view: "ai_assistant", hint: "Click AI Assistant" },
+    body: "Every new issue starts here.",
+    task: { kind: "view", view: "report", hint: "Click Report" },
   },
   {
     id: "chat",
-    target: "ai-input",
-    view: "ai_assistant",
+    target: "report-text",
+    view: "report",
     title: "Describe it in your own words",
-    body: "Write what happened, like a normal message. IRIS picks the category, owner and deadline, then asks only for what's missing. You can also ask questions, like “How many tickets are open at Bandra?”",
+    body: "Write what happened, like a normal message. IRIS picks the type, owner and deadline, then asks only for what's missing. For questions, like “How many tickets are open at Bandra?”, use AI Assistant.",
     task: { kind: "click", hint: "Click the message box" },
   },
   {

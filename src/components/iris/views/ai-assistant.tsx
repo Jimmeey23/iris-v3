@@ -6,7 +6,6 @@ import { useVisibleInterval } from "@/lib/iris/use-visible-interval";
 import { useAppStore, AIMessage } from "@/lib/iris/store";
 import { createInitialState, type ConversationState } from "@/lib/iris/conversation-engine";
 import { MomenceSearchField, MomenceEntity } from "@/components/iris/momence-search-field";
-import { DynamicFormIntake } from "@/components/iris/dynamic-form-intake";
 import { IrisLoader } from "@/components/iris/iris-loader";
 import { cn } from "@/lib/utils";
 import { STUDIOS, EMPLOYEES } from "@/lib/iris/types";
@@ -65,24 +64,14 @@ import { api, ticketsApi } from "@/lib/iris/live-data";
 import { ALL_TICKETS } from "@/lib/iris/sample-tickets";
 import type { AgentTicketDraft } from "@/lib/iris/store";
 import { routeDeterministic } from "@/lib/iris/intent-router";
-import type { IntakeState, IntakeTaxonomy } from "@/lib/iris/store";
+import type { IntakeState } from "@/lib/iris/store";
 import { IntakeCard, missingRequired } from "@/components/iris/intake-card";
 import { slaPreview } from "@/lib/iris/sla-display";
 import { uploadAttachments } from "@/lib/iris/attachments";
 import { FileChips, useFilePicker } from "@/components/iris/attachment-picker";
 import { restoreSavedChat, saveChat } from "@/lib/iris/chat-persist";
-
-type ClassifyResponse = {
-  candidates: Array<{ category: string; subcategory: string | null; department: string | null; priority: "P0" | "P1" | "P2" | "P3" }>;
-  confident: boolean;
-  taxonomy: IntakeTaxonomy;
-  fields?: { studioCode?: string; area?: string; when?: string; classFormat?: string; trainerName?: string; clientName?: string; title?: string; summary?: string; memberEmail?: string; memberPhone?: string; urgent?: "P0" | "P1"; answers?: Record<string, string>; aiFields?: import("@/lib/iris/intake-schema").AiFields };
-  question?: string | null;
-  routing?: import("@/lib/iris/store").IntakeRouting | null;
-  source: "rules" | "ai";
-  /** Set when a new report was sorted by keywords because AI was unavailable. */
-  aiNotice?: string;
-};
+import { fileReport, intakeFromClassify, type ClassifyResponse } from "@/lib/iris/report";
+import { issueTypeFor } from "@/lib/iris/issue-types";
 
 /** Reads like a change to what's already there ("make it P0", "actually it was Bandra"). */
 const CORRECTION = /\b(change|make (it|this)|set (it|the)|should be|should say|actually|correct(ion)?|wrong|instead|update|edit|not (at|in|on)|rather than|priority)\b/i;
@@ -141,7 +130,6 @@ export function AIAssistantView() {
   const dictation = useDictation(setInput, onDictationError);
   const [isProcessing, setIsProcessing] = React.useState(false);
   const [hasInitialized, setHasInitialized] = React.useState(false);
-  const [showFormIntake, setShowFormIntake] = React.useState(false);
   const isProcessingRef = React.useRef(false); // Synchronous guard - prevents race conditions
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const inputRef = React.useRef<HTMLTextAreaElement>(null);
@@ -365,43 +353,9 @@ export function AIAssistantView() {
     const r = await api<ClassifyResponse>("/api/intake/classify", { method: "POST", json: { text } });
     const top = r.confident ? r.candidates[0] : undefined;
     const f = r.fields ?? {};
-    const intake: IntakeState = {
-      text,
-      // Pasted emails/chats/notes: the AI's clean write-up leads the ticket, the raw text follows.
-      summary: f.summary
-        ? [f.summary, [f.memberEmail && `Member email: ${f.memberEmail}`, f.memberPhone && `Member phone: ${f.memberPhone}`].filter(Boolean).join(" · ")]
-            .filter(Boolean)
-            .join("\n")
-        : null,
-      category: top?.category ?? null,
-      subcategory: top?.subcategory ?? null,
-      department: top?.department ?? null,
-      // History can over-rate a category (e.g. bikes); only explicit urgency signals justify P0.
-      // History votes can over-rate a category (e.g. bikes) so they never set P0 alone; the AI reads the report itself.
-      priority: f.urgent ?? (top?.priority === "P0" && r.source !== "ai" ? "P1" : top?.priority) ?? "P2",
-      prioritySuggested: !f.urgent,
-      studioCode: f.studioCode ?? null,
-      area: f.area ?? null,
-      when: f.when ?? null,
-      classFormat: f.classFormat ?? null,
-      title: f.title ?? null,
-      member: null,
-      session: null,
-      trainer: null,
-      clientNameHint: f.clientName ?? null,
-      trainerNameHint: f.trainerName ?? null,
-      suggestions: r.candidates.map((c) => ({ category: c.category, subcategory: c.subcategory })),
-      taxonomy: r.taxonomy,
-      detectedBy: r.source,
-      routing: top ? r.routing ?? null : null,
-      done: false,
-      // AI answers win over the regex guesses; both only pre-fill, the reporter can edit.
-      details: { ...detailsFromText(text), ...(f.answers ?? {}) },
-      memberSnapshot: null,
-      aiFields: f.aiFields ?? null,
-    };
+    const intake = intakeFromClassify(text, r);
     const lead = top
-      ? `Got it - this looks like **${top.subcategory ?? top.category}**${f.studioCode ? ` at ${STUDIO_MAP[f.studioCode]?.name ?? f.studioCode}` : ""}. ` +
+      ? `Got it - this looks like **${issueTypeFor(top.category, top.subcategory)?.label ?? top.subcategory ?? top.category}**${f.studioCode ? ` at ${STUDIO_MAP[f.studioCode]?.name ?? f.studioCode}` : ""}. ` +
         (() => {
           const miss = missingRequired(intake);
           if (!miss.length) return "Check the details and review the ticket.";
@@ -411,7 +365,7 @@ export function AIAssistantView() {
         })()
       : r.question
         ? r.question
-        : "I couldn't tell what kind of issue this is. Pick the closest category below, or add a bit more detail.";
+        : "I couldn't tell what kind of issue this is. Pick the closest type below, or add a bit more detail.";
     if (r.aiNotice) toast.warning(r.aiNotice, { duration: 8000 });
     addAIMessage({
       id: generateId("msg"),
@@ -585,9 +539,9 @@ export function AIAssistantView() {
               Claude · live Momence & ticket data
             </div>
           </div>
-          <Button variant="outline" size="sm" className="h-7 text-[11px] shrink-0" aria-label="Form mode" onClick={() => setShowFormIntake(true)}>
+          <Button variant="outline" size="sm" className="h-7 text-[11px] shrink-0" aria-label="Report an issue" onClick={() => useAppStore.getState().startReport(input.trim() ? { text: input.trim() } : null)}>
             <FileText className="w-3 h-3 sm:mr-1" />
-            <span className="hidden sm:inline">Form Mode</span>
+            <span className="hidden sm:inline">Report form</span>
           </Button>
 
           {/* Copy chat - dropdown with multiple formats */}
@@ -789,10 +743,6 @@ export function AIAssistantView() {
         <AIUsageFooter refreshKey={aiMessages.length} />
       </div>
 
-      {/* Dynamic Form Intake Modal */}
-      {showFormIntake && (
-        <DynamicFormIntake onClose={() => setShowFormIntake(false)} />
-      )}
     </div>
   );
 }
@@ -1472,18 +1422,8 @@ function sleep(ms: number) {
 /** Create a ticket from an agent draft and mark that draft message as done. */
 async function createAgentDraft(messageId: string, draft: AgentTicketDraft) {
   try {
-    // The structured answers travel with the ticket however it was approved (button or typing "yes").
-    const { extras: x, ...body } = draft;
-    const intake = x
-      ? { details: x.details, when: x.when, reporter: x.reporter, kbArticle: x.kbArticle, member: x.member, related: x.related.map((r) => r.ticketId) }
-      : undefined;
-    const t = await ticketsApi.create({
-      ...body,
-      source: "ai_assistant",
-      collectedInfo: { ...(intake ? { intake } : {}), agentDraft: true },
-      // One key per draft: retrying after a timeout returns the first ticket instead of filing a second.
-      idempotencyKey: `draft-${messageId}`.padEnd(16, "-"),
-    });
+    // One key per draft: retrying after a timeout returns the first ticket instead of filing a second.
+    const t = await fileReport(draft, { source: "ai_assistant", key: `draft-${messageId}` });
     const store = useAppStore.getState();
     store.updateAIMessage(messageId, { createdTicket: { id: t.id, ticketId: t.ticketId } });
     const files = store.pendingFiles;

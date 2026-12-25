@@ -182,6 +182,8 @@ export const RATE_LIMITS = {
   feedback: { max: 10, windowSeconds: 600 },
   /** Intake classification (may fall through to one AI call). */
   "intake-classify": { max: 20, windowSeconds: 60 },
+  /** The owner and deadline shown while a report is being filled in: a few database reads, no AI. */
+  "intake-preview": { max: 60, windowSeconds: 60 },
   /** Filing a ticket. A person raising several in a row is normal; a script is not. */
   "ticket-create": { max: 20, windowSeconds: 60 },
   /** Comments and status updates - each can fan out to email. */

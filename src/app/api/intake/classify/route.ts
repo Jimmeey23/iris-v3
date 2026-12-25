@@ -7,14 +7,8 @@ import { classify, extractFields, taxonomy, type Candidate } from "@/lib/server/
 import { aiClassify, type ClassifyContext } from "@/lib/server/ai-classify";
 import { loadEffectiveAiConfig } from "@/lib/server/ai-config";
 import { readPastedReport } from "@/lib/server/email-intake";
-import {
-  evaluateRoutingRules,
-  selectBestAssignee,
-  type AssignableEmployee,
-  type RoutingRuleRow,
-} from "@/lib/iris/routing-engine";
-import { decideOwnership, type AiRouting } from "@/lib/iris/ownership-policy";
-import { computeSlaTargets, type BusinessHoursMap } from "@/lib/iris/sla-calculator";
+import { previewRouting } from "@/lib/server/create-ticket";
+import type { AiRouting } from "@/lib/iris/ownership-policy";
 import { cleanAiFields, cleanAnswers, resolveSpec } from "@/lib/iris/intake-schema";
 
 /**
@@ -30,12 +24,14 @@ import { cleanAiFields, cleanAnswers, resolveSpec } from "@/lib/iris/intake-sche
  *    will own it and when it is due before filing. The POST stays authoritative.
  */
 
-type Employee = AssignableEmployee & {
+type Employee = {
+  id: string;
   name: string;
+  department_code: string;
+  studio_codes: string[];
   role: string | null;
   title: string | null;
   skills: string[] | null;
-  is_active: boolean;
 };
 
 const RANK = { P0: 0, P1: 1, P2: 2, P3: 3 } as const;
@@ -88,135 +84,51 @@ export async function POST(request: Request) {
 
     // Load everything first and give the connection back: the AI call below takes seconds, and
     // holding a connection through it let five simultaneous reports stall the whole app.
-    const { employeesRes, studiosRes, deptRes, rulesRes, settingsRes, slaRes, tax } = await withUser(auth.session.user_id, async (c) => {
-      const [employeesRes, studiosRes, deptRes, rulesRes, settingsRes, slaRes] = await Promise.all([
+    const { employeesRes, studiosRes, deptRes, tax } = await withUser(auth.session.user_id, async (c) => {
+      const [employeesRes, studiosRes, deptRes] = await Promise.all([
         c.query<Employee>(
-          `select id, name, role, title, skills, department_code, studio_codes, availability, workload, max_workload, escalation_order, is_active
+          `select id, name, role, title, skills, department_code, studio_codes
              from employees where is_active`,
         ),
         c.query<{ code: string; name: string; city: string }>("select code, name, city from studios where is_active"),
         c.query<{ code: string; name: string; description: string | null; head_employee_id: string | null }>(
           "select code, name, description, head_employee_id from departments where is_active is not false",
         ),
-        c.query<RoutingRuleRow>(
-          "select id, name, condition, department_code, priority, sort_order, is_active from routing_rules where is_active = true order by sort_order, name",
-        ),
-        c.query<{ key: string; value: unknown }>(
-          `select key, value from app_settings
-            where key in ('routing.auto_assign', 'routing.load_balance', 'routing.studio_affinity',
-                          'routing.round_robin_fallback', 'routing.require_acknowledgment', 'sla.business_hours')`,
-        ),
-        c.query<{ priority: string; response_target_mins: number; resolution_target_mins: number; response_target_days: number | null; resolution_target_days: number | null; business_hours_only: boolean }>(
-          "select priority, response_target_mins, resolution_target_mins, response_target_days, resolution_target_days, business_hours_only from sla_definitions",
-        ),
       ]);
-      return { employeesRes, studiosRes, deptRes, rulesRes, settingsRes, slaRes, tax: allowAi ? await taxonomy(c) : null };
+      return { employeesRes, studiosRes, deptRes, tax: allowAi ? await taxonomy(c) : null };
     });
     const employees = employeesRes.rows;
     const studios = studiosRes.rows;
     const departments = deptRes.rows;
-    const settings = Object.fromEntries(settingsRes.rows.map((r) => [r.key, r.value]));
     const trainers = employees.filter((e) => e.department_code === "TRN").map((e) => e.name);
     const fields = extractFields(text, trainers);
 
-    // ── Routing preview: same order of precedence as POST /api/tickets ──────────
-    const preview = (cand: Candidate, studioCode: string | undefined, title: string | undefined, aiOwner: string | null, aiRouting?: AiRouting | null) => {
-      const studioCity = studioCode ? studios.find((s) => s.code === studioCode)?.city ?? null : null;
-      const routed = evaluateRoutingRules(rulesRes.rows, {
-        category: cand.category,
-        subcategory: cand.subcategory,
-        priority: cand.priority,
-        studioCode,
-        studioCity,
-        departmentCode: cand.department,
-        source: "form_intake",
-        description: text,
-      });
-      let department = routed.departmentCode ?? cand.department;
-      const priority = higher(routed.priority ?? cand.priority, fields.urgent);
-
-      // Owner: standing ownership policy → AI suggestion (if valid for the dept) → workload balancing → dept head.
-      let owner: { id: string; name: string; source: "policy" | "ai" | "workload" | "head" } | null = null;
-      const policy = decideOwnership(
-        {
-          category: cand.category,
-          subcategory: cand.subcategory,
+    // Who gets it and when it is due: the same code that files the ticket, so the preview can't differ.
+    const preview = async (cand: Candidate, studioCode: string | undefined, title: string | undefined, aiOwner: string | null, aiRouting?: AiRouting | null) => {
+      const routing = await withUser(auth.session.user_id, (c) =>
+        previewRouting(c, {
           title: title ?? text.slice(0, 120),
           description: text,
+          category: cand.category,
+          subcategory: cand.subcategory,
+          priority: higher(cand.priority, fields.urgent),
+          source: "form_intake",
           studioCode: studioCode ?? null,
-          studioCity,
+          departmentCode: cand.department,
+          tags: [],
           reporterEmployeeId: auth.session.employee_id ?? null,
-          departmentCode: department,
-        },
-        () => 0,
-        aiRouting,
+          aiRouting,
+          suggestedOwnerId: aiOwner,
+        }),
       );
-      const nameOf = (id: string) => employees.find((e) => e.id === id)?.name ?? id;
-      if (policy) {
-        if (policy.departmentCodes[0]) department = policy.departmentCodes[0];
-        owner = { id: policy.assigneeId, name: nameOf(policy.assigneeId), source: "policy" };
-      } else {
-        const aiPick = aiOwner ? employees.find((e) => e.id === aiOwner && e.department_code === department) : undefined;
-        if (aiPick) owner = { id: aiPick.id, name: aiPick.name, source: "ai" };
-        else if (department) {
-          const id = selectBestAssignee(employees, {
-            departmentCode: department,
-            studioCode,
-            flags: {
-              autoAssign: settings["routing.auto_assign"] !== false,
-              loadBalance: settings["routing.load_balance"] !== false,
-              studioAffinity: settings["routing.studio_affinity"] !== false,
-              roundRobinFallback: settings["routing.round_robin_fallback"] !== false,
-              requireAcknowledgment: Boolean(settings["routing.require_acknowledgment"]),
-            },
-          });
-          if (id) owner = { id, name: nameOf(id), source: "workload" };
-          else {
-            const head = departments.find((d) => d.code === department)?.head_employee_id;
-            if (head) owner = { id: head, name: nameOf(head), source: "head" };
-          }
-        }
-      }
-
-      const slaDef = slaRes.rows.find((s) => s.priority === priority);
-      const sla = slaDef
-        ? {
-            priority,
-            responseMins: slaDef.response_target_mins,
-            resolutionMins: slaDef.resolution_target_mins,
-            ...computeSlaTargets({
-              responseTargetMins: slaDef.response_target_mins,
-              resolutionTargetMins: slaDef.resolution_target_mins,
-              responseTargetDays: slaDef.response_target_days,
-              resolutionTargetDays: slaDef.resolution_target_days,
-              businessHoursOnly: Boolean(slaDef.business_hours_only),
-              businessHours: (settings["sla.business_hours"] ?? null) as BusinessHoursMap | null,
-            }),
-          }
-        : null;
-
-      return {
-        candidate: { ...cand, department, priority },
-        routing: {
-          departmentCode: department,
-          departmentName: departments.find((d) => d.code === department)?.name ?? department,
-          owner,
-          sla,
-          routedByRule: routed.matchedRule?.name ?? null,
-          ownershipRule: policy?.label ?? null,
-          ruleId: policy?.rule ?? null,
-          departmentCodes: policy?.departmentCodes ?? (department ? [department] : []),
-          alsoRuleIds: policy?.alsoRules ?? [],
-          decidedBy: policy?.decidedBy ?? null,
-        },
-      };
+      return { candidate: { ...cand, department: routing.departmentCode, priority: routing.priority }, routing };
     };
 
     const aiNotice = (failed: boolean): string | null => {
       if (b.allowAi === false) return null; // a follow-up merge: rules by design
-      if (failed) return "The AI didn't respond, so this was sorted by keywords. Check the category.";
-      if (aiCfg.budgetExceeded) return "Today's AI limit has been reached, so this was sorted by keywords. Check the category.";
-      return "AI sorting is switched off, so this was sorted by keywords. Check the category.";
+      if (failed) return "The AI didn't respond, so this was sorted by keywords. Check the type.";
+      if (aiCfg.budgetExceeded) return "Today's AI limit has been reached, so this was sorted by keywords. Check the type.";
+      return "AI sorting is switched off, so this was sorted by keywords. Check the type.";
     };
     const rulesClassify = () => withUser(auth.session.user_id, (c) => classify(c, text, Boolean(fields.trainerName)));
 
@@ -227,13 +139,13 @@ export async function POST(request: Request) {
       const top = det.candidates[0];
       const confident =
         det.confident && (top?.via === "keywords" || (top?.score ?? 0) >= Math.max(1, aiCfg.confidenceThreshold * 6));
-      const mapped = det.candidates.map((cand) => preview(cand, fields.studioCode, undefined, null));
+      const best = top ? await preview(top, fields.studioCode, undefined, null) : null;
       return NextResponse.json({
-        candidates: mapped.map((m) => m.candidate),
+        candidates: best ? [best.candidate, ...det.candidates.slice(1)] : [],
         confident,
         taxonomy: det.taxonomy,
         fields: { ...fields, ...pastedFields },
-        routing: confident ? mapped[0]?.routing ?? null : null,
+        routing: confident ? best?.routing ?? null : null,
         source: "rules",
         ...(aiUnavailable ? { aiUnavailable: true } : {}),
         // Say so when a new report was read by keywords only (limit reached, AI switched off, error).
@@ -275,7 +187,7 @@ export async function POST(request: Request) {
       // AI couldn't place it: offer the rules' guesses alongside its question.
       const det = await rulesClassify();
       return NextResponse.json({
-        candidates: det.candidates.map((cand) => preview(cand, resolvedStudio, undefined, null).candidate),
+        candidates: det.candidates,
         confident: false,
         taxonomy: det.taxonomy,
         fields: { ...fields, ...pastedFields, studioCode: resolvedStudio },
@@ -287,7 +199,7 @@ export async function POST(request: Request) {
 
     const m = tax.meta(known.category, sub);
     const aiDept = departments.some((d) => d.code === ai.department_code) ? ai.department_code : null;
-    const top = preview(
+    const top = await preview(
       {
         category: known.category,
         subcategory: sub,

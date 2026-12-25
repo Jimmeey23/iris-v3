@@ -44,7 +44,7 @@ import {
   UserSearch,
   LogOut,
   Wrench,
-  Radar as RadarIcon,
+  Radar as RadarIcon, SquarePen,
 } from "lucide-react";
 import { useAuth } from "./auth-gate";
 import { getInitials } from "@/lib/iris/utils";
@@ -90,6 +90,7 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { id: "overview", label: "Overview", icon: LayoutDashboard, group: "main" },
+  { id: "report", label: "Report", icon: SquarePen, group: "main" },
   { id: "ai_assistant", label: "AI Assistant", icon: Sparkles, group: "main" },
   { id: "all_tickets", label: "All Tickets", icon: Ticket, group: "main", badge: () => ALL_TICKETS.filter(t => t.status !== "closed" && t.status !== "resolved").length },
   { id: "my_tickets", label: "My Tickets", icon: UserCircle, group: "main", badge: () => ALL_TICKETS.filter(t => isOwner(t, useAppStore.getState().currentUser.id) && t.status !== "closed" && t.status !== "resolved").length },
@@ -324,7 +325,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             aria-label="New issue"
-            onClick={() => setCurrentView("ai_assistant")}
+            onClick={() => setCurrentView("report")}
             className={cn(
               "w-full flex items-center justify-center gap-1.5 rounded-lg bg-primary text-primary-foreground text-[12px] font-medium px-3 py-2 transition-opacity hover:opacity-90",
               sidebarCollapsed && "px-0"
@@ -537,7 +538,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             type="button"
             data-tour="new-issue"
             aria-label="New issue"
-            onClick={() => setCurrentView("ai_assistant")}
+            onClick={() => setCurrentView("report")}
             className="hidden sm:inline-flex items-center gap-1.5 h-8 px-3 rounded-lg whitespace-nowrap shrink-0 bg-primary text-primary-foreground text-[12px] font-medium shadow-[0_6px_16px_-8px_var(--primary)] hover:brightness-110 transition"
           >
             <Plus className="w-3.5 h-3.5" />

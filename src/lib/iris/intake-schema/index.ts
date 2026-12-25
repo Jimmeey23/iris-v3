@@ -74,6 +74,14 @@ export function missingFields(s: SchemaState): SpecField[] {
   return fieldsFor(s).filter((f) => f.required && !answerOf(s, f.key));
 }
 
+/**
+ * The few answers a report cannot be filed without. Everything else the spec asks for helps
+ * the owner but never blocks filing: gaps are listed on the ticket as "Still unknown".
+ */
+const ESSENTIAL_KEYS = new Set<string>(["studio", "when", "member", "trainer"]);
+export const isEssential = (f: SpecField) => f.required && ESSENTIAL_KEYS.has(f.key);
+export const essentialMissing = (s: SchemaState): SpecField[] => missingFields(s).filter(isEssential);
+
 export function progress(s: SchemaState) {
   const req = fieldsFor(s).filter((f) => f.required);
   const done = req.filter((f) => answerOf(s, f.key)).length;
