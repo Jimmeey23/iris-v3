@@ -1,7 +1,8 @@
 name: Background sweep
 
-# Moves SLA breaches, escalations and queued email forward every 5 minutes, day and night.
+# Moves SLA breaches, escalations and queued email forward every 30 minutes, day and night.
 # In the app this work rides on open browser tabs; the Vercel cron runs only once a day.
+# Every 30 minutes rather than 5 lets the database sleep in between.
 #
 # Needs two repository secrets (Settings > Secrets and variables > Actions):
 #   IRIS_APP_URL  the address staff sign in on, e.g. https://iris.example.com
@@ -11,7 +12,7 @@ name: Background sweep
 
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "7,37 * * * *" # off the hour, when GitHub is less busy
   workflow_dispatch:
 
 concurrency:

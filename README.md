@@ -113,7 +113,7 @@ escalation and the outbox drain. Two drivers, one implementation:
 - **Cron backstop.** `GET /api/cron/outbox` (with `Authorization: Bearer $CRON_SECRET`)
   runs the SLA sweep + escalation + a larger drain + rate-limit cleanup for days when
   nobody signs in. `vercel.json` runs it once a day; `.github/workflows/background-sweep.yml`
-  runs it every 5 minutes, so breaches and escalations move at night too. The workflow needs
+  runs it every 30 minutes, so breaches and escalations move at night too. The workflow needs
   the repository secrets `IRIS_APP_URL` and `CRON_SECRET`. Self-hosted, a system crontab line
   does the same job:
 

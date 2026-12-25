@@ -13,7 +13,7 @@ curl -s https://<host>/api/health   # signed in as an admin for the full answer
 - `outbox.failed > 0` means deliveries were parked — see *Mail is not going out*.
 - `lastSweeps.sla` / `lastSweeps.outbox` show when each sweep last ran. Both ride on
   ordinary requests; with nobody signed in, the *Background sweep* GitHub workflow (every
-  5 minutes) and the daily Vercel cron move them.
+  30 minutes) and the daily Vercel cron move them.
 
 ## Mail is not going out
 
