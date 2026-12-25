@@ -4,6 +4,7 @@ import * as React from "react";
 import { ALL_TICKETS, type Ticket } from "@/lib/iris/sample-tickets";
 import { EMPLOYEES, DEPARTMENTS } from "@/lib/iris/types";
 import { useAppStore } from "@/lib/iris/store";
+import { isDone, isEscalated, isOpen, isPastSla, isTracked } from "@/lib/iris/ticket-rules";
 import { cn } from "@/lib/utils";
 import { Activity, AlertTriangle, Users } from "lucide-react";
 
@@ -14,7 +15,6 @@ import { Activity, AlertTriangle, Users } from "lucide-react";
  * closed in the last 30 days, so every row carries signal. Cell colour scales with
  * the value relative to that column's busiest person; SLA and P0/P1 columns run hot.
  */
-const DONE = new Set(["resolved", "closed"]);
 const DAY = 86400_000;
 
 type Col = { key: string; label: string; hint: string; tone: "primary" | "amber" | "rose" | "emerald"; test: (t: Ticket, now: number) => boolean };
@@ -22,11 +22,11 @@ const COLS: Col[] = [
   { key: "open", label: "Open", hint: "Not started yet", tone: "primary", test: (t) => t.status === "open" },
   { key: "progress", label: "In progress", hint: "Being worked on", tone: "primary", test: (t) => t.status === "in_progress" },
   { key: "waiting", label: "Waiting", hint: "Awaiting response", tone: "primary", test: (t) => t.status === "awaiting_response" },
-  { key: "urgent", label: "P0/P1", hint: "Critical or high priority, still open", tone: "amber", test: (t) => !DONE.has(t.status) && (t.priority === "P0" || t.priority === "P1") },
-  { key: "aging", label: "> 7 days", hint: "Open for more than a week", tone: "amber", test: (t, now) => !DONE.has(t.status) && now - new Date(t.createdAt).getTime() > 7 * DAY },
-  { key: "breached", label: "Past SLA", hint: "Open and past the resolution target", tone: "rose", test: (t) => !DONE.has(t.status) && t.slaStatus === "breached" },
-  { key: "escalated", label: "Escalated", hint: "Escalated past the first owner", tone: "rose", test: (t) => t.status === "escalated" },
-  { key: "closed30", label: "Closed 30d", hint: "Resolved or closed in the last 30 days", tone: "emerald", test: (t, now) => DONE.has(t.status) && !(t.tags ?? []).includes("info-only") && !!t.resolvedAt && now - new Date(t.resolvedAt).getTime() < 30 * DAY },
+  { key: "urgent", label: "P0/P1", hint: "Critical or high priority, still open", tone: "amber", test: (t) => isOpen(t) && (t.priority === "P0" || t.priority === "P1") },
+  { key: "aging", label: "> 7 days", hint: "Open for more than a week", tone: "amber", test: (t, now) => isOpen(t) && now - new Date(t.createdAt).getTime() > 7 * DAY },
+  { key: "breached", label: "Past SLA", hint: "Open and past the resolution target", tone: "rose", test: (t) => isPastSla(t) },
+  { key: "escalated", label: "Escalated", hint: "Escalated past the first owner", tone: "rose", test: (t) => isEscalated(t) },
+  { key: "closed30", label: "Closed 30d", hint: "Resolved or closed in the last 30 days", tone: "emerald", test: (t, now) => isDone(t) && isTracked(t) && !!t.resolvedAt && now - new Date(t.resolvedAt).getTime() < 30 * DAY },
 ];
 
 const TONE: Record<Col["tone"], string[]> = {
@@ -50,7 +50,7 @@ export function WorkloadHeatmap() {
     let unassigned = 0;
     for (const t of ALL_TICKETS) {
       const owners = ownersOf(t);
-      if (!owners.length && !DONE.has(t.status)) unassigned++;
+      if (!owners.length && isOpen(t)) unassigned++;
       for (const id of owners) {
         const c = counts.get(id) ?? Object.fromEntries(COLS.map((x) => [x.key, 0]));
         for (const col of COLS) if (col.test(t, now)) c[col.key]++;

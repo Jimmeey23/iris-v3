@@ -146,9 +146,10 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
     const next = !slaPaused;
     if (await save({ slaStatus: next ? "paused" : "on_track" }, next ? "SLA paused" : "SLA resumed")) setSlaPaused(next);
   };
-  const submitSummary = async () => {
+  /** Keeps the notes only. Resolving asks the close-out questions, in the resolve dialog. */
+  const saveSummary = async () => {
     if (!summaryDraft.trim()) return;
-    if (await save({ resolutionSummary: summaryDraft.trim() }, "Resolution summary saved")) setSummaryDraft("");
+    if (await save({ resolutionSummary: summaryDraft.trim() }, "Summary saved. The ticket is still open.")) setSummaryDraft("");
   };
   const [showResolveDialog, setShowResolveDialog] = React.useState(false);
   const [showExtensionDialog, setShowExtensionDialog] = React.useState(false);
@@ -358,7 +359,7 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
             <div className="ml-auto flex items-center gap-2">
               <PriorityBadge priority={ticket.priority} />
               <StatusBadge status={ticket.status} />
-              <SLABadge status={ticket.slaStatus} targetDate={ticket.slaResolutionTarget} />
+              <SLABadge ticket={ticket} />
             </div>
           </div>
           <h1 className="text-[18px] font-semibold leading-tight tracking-tight mb-1">{ticket.title}</h1>
@@ -582,10 +583,18 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
                         onChange={(e) => setSummaryDraft(e.target.value)}
                         disabled={readOnly}
                       />
-                      <Button size="sm" className="mt-2 h-7 text-[12px]" onClick={submitSummary} disabled={readOnly || busy || !summaryDraft.trim()}>
-                        <Send className="w-3 h-3 mr-1" />
-                        Submit Resolution
-                      </Button>
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <Button
+                          size="sm" className="h-7 text-[12px]" disabled={readOnly || busy || !summaryDraft.trim()}
+                          onClick={() => { setResolutionNote(summaryDraft.trim()); setShowResolveDialog(true); }}
+                        >
+                          <CheckCircle2 className="w-3 h-3 mr-1" />
+                          Resolve ticket
+                        </Button>
+                        <Button size="sm" variant="outline" className="h-7 text-[12px]" onClick={saveSummary} disabled={readOnly || busy || !summaryDraft.trim()}>
+                          Save notes only
+                        </Button>
+                      </div>
                     </div>
                   )}
 

@@ -65,6 +65,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { ALL_TICKETS, isOwner } from "@/lib/iris/sample-tickets";
+import { isPastSla, needsEscalationView } from "@/lib/iris/ticket-rules";
 import { RelativeTime } from "./relative-time";
 import { CommandPalette } from "./command-palette";
 import { ProductTour } from "./product-tour";
@@ -93,7 +94,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: "all_tickets", label: "All Tickets", icon: Ticket, group: "main", badge: () => ALL_TICKETS.filter(t => t.status !== "closed" && t.status !== "resolved").length },
   { id: "my_tickets", label: "My Tickets", icon: UserCircle, group: "main", badge: () => ALL_TICKETS.filter(t => isOwner(t, useAppStore.getState().currentUser.id) && t.status !== "closed" && t.status !== "resolved").length },
   { id: "department_queue", label: "Department", icon: Building2, group: "main" },
-  { id: "escalations", label: "Escalations", icon: AlertTriangle, group: "main", badge: () => ALL_TICKETS.filter(t => t.status === "escalated" || t.slaStatus === "breached").length },
+  { id: "escalations", label: "Escalations", icon: AlertTriangle, group: "main", badge: () => ALL_TICKETS.filter((t) => needsEscalationView(t)).length },
   { id: "trainers", label: "Trainers", icon: Users, group: "main", adminOnly: true },
   { id: "equipment", label: "Equipment", icon: Wrench, group: "main" },
   { id: "radar", label: "Radar", icon: RadarIcon, group: "main" },
@@ -154,7 +155,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [dataVersion, currentUser.id]);
   const breachedCount = React.useMemo(() => {
     void dataVersion;
-    return ALL_TICKETS.filter((t) => t.slaStatus === "breached" && t.status !== "resolved" && t.status !== "closed").length;
+    return ALL_TICKETS.filter((t) => isPastSla(t)).length;
   }, [dataVersion]);
   // Keep the list current while the tab is open: only changed tickets are fetched.
   useVisibleInterval(() => {

@@ -13,8 +13,9 @@ import {
 } from "lucide-react";
 import { ticketsApi } from "@/lib/iris/live-data";
 import type { Ticket } from "@/lib/iris/sample-tickets";
-import { STUDIOS, STATUS_CONFIG, type TicketStatus } from "@/lib/iris/types";
+import { DEPT_MAP, EMPLOYEE_MAP, STUDIO_MAP, STUDIOS, STATUS_CONFIG, type TicketStatus } from "@/lib/iris/types";
 import { CATEGORY_MAP } from "@/lib/iris/iris-constants";
+import { planReroute } from "@/lib/iris/reroute";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -228,6 +229,22 @@ function EditDialog({ ticket, onClose, onSave }: { ticket: Ticket; onClose: () =
   const subs = [...(CATEGORY_MAP[f.category] ?? [])];
   if (f.subcategory && !subs.includes(f.subcategory)) subs.unshift(f.subcategory);
 
+  // The same rule the server applies on save, so nobody is surprised by a new owner.
+  const live = ticket.status !== "resolved" && ticket.status !== "closed";
+  const facts = (x: { title: string; description: string; category: string; subcategory?: string; studioCode?: string }) => ({
+    title: x.title, description: x.description, category: x.category, subcategory: x.subcategory || null,
+    studioCode: x.studioCode || null, studioCity: x.studioCode ? STUDIO_MAP[x.studioCode]?.city ?? null : null, departmentCode: ticket.departmentCode ?? null,
+  });
+  const plan = planReroute({
+    before: facts(ticket),
+    after: facts(f),
+    assigneeId: ticket.assigneeId ?? null,
+    escalationLevel: ticket.escalationLevel ?? 0,
+    tags: ticket.tags,
+    routing: (ticket.collectedInfo as { _routing?: { rule?: string; also?: string[]; decided_by?: string } } | undefined)?._routing ?? null,
+    locked: ticket.assignmentLocked,
+  });
+
   const save = async () => {
     setSaving(true);
     const ok = await onSave({
@@ -267,6 +284,15 @@ function EditDialog({ ticket, onClose, onSave }: { ticket: Ticket; onClose: () =
               </select>
             </label>
           </div>
+          {live && plan.change && (
+            <p className="rounded-md border border-primary/25 bg-primary/[0.04] px-3 py-2 text-[11.5px]" role="status">
+              Saving moves this ticket to <strong>{EMPLOYEE_MAP[plan.decision.assigneeId]?.name ?? "a new owner"}</strong>{" "}
+              ({plan.decision.departmentCodes.map((d) => DEPT_MAP[d]?.name ?? d).join(", ")}). Escalation starts again from there.
+            </p>
+          )}
+          {live && !plan.change && plan.reason === "hand_picked" && (
+            <p className="text-[11.5px] text-muted-foreground">The owner was chosen by hand, so it stays the same. Change it on the ticket if needed.</p>
+          )}
           <label className="grid gap-1">Tags (comma separated)<Input value={f.tags} onChange={(e) => setF({ ...f, tags: e.target.value })} /></label>
           <label className="grid gap-1">Recommended resolution<Textarea rows={4} value={f.recommendedResolution} onChange={(e) => setF({ ...f, recommendedResolution: e.target.value })} /></label>
         </div>

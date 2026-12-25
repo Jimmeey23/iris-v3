@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { Button } from "@/components/ui/button";
 import { ALL_TICKETS, getAssignee, getStudio, type Ticket } from "@/lib/iris/sample-tickets";
 import { useAppStore } from "@/lib/iris/store";
+import { isDone, isEscalated, isOpen, isPastSla, isTracked, ownedBy } from "@/lib/iris/ticket-rules";
 import { PriorityBadge, SLABadge, StatusBadge } from "./badges";
 import { RelativeTime } from "./relative-time";
 
@@ -14,8 +15,6 @@ import { RelativeTime } from "./relative-time";
 // Metric definitions - shared by the cards (value, sparkline, trend) and the drill-down.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const DONE = new Set(["resolved", "closed"]);
-const isOpen = (t: Ticket) => !DONE.has(t.status);
 const DAY = 86400_000;
 
 export type MetricId = "total" | "open" | "critical" | "escalated" | "overdue" | "resolved" | "mine";
@@ -34,13 +33,13 @@ export type MetricDef = {
 };
 
 export const METRICS: Record<MetricId, MetricDef> = {
-  total: { id: "total", label: "Total", description: "Every ticket, by the day it was raised", match: () => true, dateOf: (t) => t.createdAt },
+  total: { id: "total", label: "Total", description: "Every ticket raised in IRIS, by the day it was raised. Leaves out imported history, as Analytics does.", match: (t) => !t.legacy, dateOf: (t) => t.createdAt },
   open: { id: "open", label: "Open", description: "Not yet resolved or closed", match: isOpen, dateOf: (t) => t.createdAt },
   critical: { id: "critical", label: "Critical", description: "Open P0 tickets", match: (t) => isOpen(t) && t.priority === "P0", dateOf: (t) => t.createdAt, filters: { priority: ["P0"] } },
-  escalated: { id: "escalated", label: "Escalated", description: "Open tickets escalated past their first owner", match: (t) => isOpen(t) && (t.status === "escalated" || (t.escalationLevel ?? 0) > 0), dateOf: (t) => t.createdAt, view: "escalations" },
-  overdue: { id: "overdue", label: "Overdue", description: "Open tickets past their SLA resolution target", match: (t) => isOpen(t) && t.slaStatus === "breached", dateOf: (t) => t.slaResolutionTarget ?? t.createdAt, filters: { slaStatus: ["breached"] } },
-  resolved: { id: "resolved", label: "Resolved", description: "Resolved or closed, by the day it was resolved", match: (t) => DONE.has(t.status) && !(t.tags ?? []).includes("info-only"), dateOf: (t) => t.resolvedAt ?? t.updatedAt, filters: { status: ["resolved", "closed"] } },
-  mine: { id: "mine", label: "My Queue", description: "Open tickets you own", match: (t, me) => isOpen(t) && (t.assigneeId === me || (t.assigneeIds ?? []).includes(me)), dateOf: (t) => t.createdAt, view: "my_tickets" },
+  escalated: { id: "escalated", label: "Escalated", description: "Open tickets escalated past their first owner", match: (t) => isEscalated(t), dateOf: (t) => t.createdAt, view: "escalations" },
+  overdue: { id: "overdue", label: "Overdue", description: "Open tickets past their SLA resolution target", match: (t) => isPastSla(t), dateOf: (t) => t.slaResolutionTarget ?? t.createdAt, filters: { slaStatus: ["breached"] } },
+  resolved: { id: "resolved", label: "Resolved", description: "Resolved or closed, by the day it was resolved", match: (t) => isDone(t) && isTracked(t), dateOf: (t) => t.resolvedAt ?? t.updatedAt, filters: { status: ["resolved", "closed"] } },
+  mine: { id: "mine", label: "My Queue", description: "Open tickets you own", match: (t, me) => isOpen(t) && ownedBy(t, me), dateOf: (t) => t.createdAt, view: "my_tickets" },
 };
 
 /** Daily counts for the last `days` days (oldest first), by the metric's date. */
@@ -114,7 +113,7 @@ export function MetricDrilldown({ metric, onClose }: { metric: MetricId | null; 
       return d.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
     });
     const recent = [...list].sort((a, b) => {
-      const rank = (t: Ticket) => (t.slaStatus === "breached" ? 0 : t.slaStatus === "at_risk" ? 1 : 2);
+      const rank = (t: Ticket) => (isPastSla(t) ? 0 : t.slaStatus === "at_risk" ? 1 : 2);
       return rank(a) - rank(b) || new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
     return {
@@ -192,7 +191,7 @@ export function MetricDrilldown({ metric, onClose }: { metric: MetricId | null; 
                     <PriorityBadge priority={t.priority} />
                     <span className="text-[12px] truncate flex-1">{t.title}</span>
                     <span className="hidden md:block"><StatusBadge status={t.status} /></span>
-                    <SLABadge status={t.slaStatus} targetDate={t.slaResolutionTarget} />
+                    <SLABadge ticket={t} />
                     <span className="text-[10px] text-muted-foreground w-16 text-right shrink-0"><RelativeTime date={t.createdAt} /></span>
                   </button>
                 ))}

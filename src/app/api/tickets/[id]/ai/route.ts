@@ -1,4 +1,5 @@
 import { applyInfoOnlyPolicy, releaseInfoOnly } from "@/lib/server/info-only";
+import { rerouteTicket, routingFacts, withFullAccess } from "@/lib/server/create-ticket";
 import { NextResponse, type NextRequest } from "next/server";
 import { withUser } from "@/lib/server/db";
 import { dbError, requireSession } from "@/lib/server/auth";
@@ -28,6 +29,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/tickets
   }
 
   let released = false;
+  let rerouted = false;
   try {
     // Visibility check through RLS before anything runs as the system role.
     const visible = await withUser(session.user_id, async (c) =>
@@ -49,9 +51,11 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/tickets
       if (!s || s.status !== "pending") return NextResponse.json({ error: "There's no pending suggestion on this ticket." }, { status: 409 });
       await withUser(session.user_id, async (c) => {
         if (action === "accept") {
+          const before = await routingFacts(c, id);
           await c.query("update iris.tickets set category = $2, subcategory = $3 where id = $1", [id, s.category, s.subcategory]);
           // Moving out of them makes it a live ticket again.
           released = await releaseInfoOnly(c, id);
+          rerouted = before ? (await rerouteTicket(c, id, before)).change : false;
           // Moving into Hosted Class / Trainer Feedback files it as information only.
           await applyInfoOnlyPolicy(c, id);
         }
@@ -68,8 +72,10 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/tickets
         ).catch(() => {});
       });
     }
-    const ticket = await withUser(session.user_id, (c) => fetchTicket(c, id));
+    // Visible to this person when they started; routing may have moved it out of their queue.
+    const ticket = await withUser(session.user_id, (c) => withFullAccess(c, () => fetchTicket(c, id)));
     if (released && ticket) notifyTicketEvent("status_reopened", ticket, session, { previousStatus: "closed" });
+    else if (rerouted && ticket?.assigneeId) notifyTicketEvent("ticket_assigned", ticket, session);
     return NextResponse.json({ ticket });
   } catch (err) {
     return dbError(err);

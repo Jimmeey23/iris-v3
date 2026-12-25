@@ -17,6 +17,7 @@
 
 import { ALL_TICKETS, type Ticket, getAssignee } from "./sample-tickets";
 import { EMPLOYEES, STUDIOS, DEPARTMENTS, type Employee } from "./types";
+import { isEscalated } from "./ticket-rules";
 import { KNOWLEDGE_ARTICLES, type KnowledgeArticle } from "./knowledge-base-data";
 import { TICKET_TEMPLATES } from "./templates";
 import { templateTaxonomy } from "./template-form";
@@ -634,7 +635,7 @@ export function generateDailyBriefing(user: { id: string; name: string; role: st
   );
   const criticalOpen = allOpen.filter((t) => t.priority === "P0").length;
   const escalatedToday = ALL_TICKETS.filter(
-    (t) => t.status === "escalated" && now - +new Date(t.updatedAt) < DAY_MS,
+    (t) => isEscalated(t) && now - +new Date(t.updatedAt) < DAY_MS,
   ).length;
 
   // SLA at risk for this user's open tickets

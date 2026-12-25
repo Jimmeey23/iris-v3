@@ -218,8 +218,22 @@ function city(i: PolicyInput): City {
 /** Facility faults that the report says hurt members also go to the studio team. */
 const MEMBER_IMPACT = /affect\w* (the )?member|member experience|members? (have )?complain\w*|clients? complain\w*|class (was |got )?(cancel\w*|disrupt\w*|stopp\w*)|yes, significantly/i;
 
+/** Miscellaneous issues about the building or its surroundings. */
+const STUDIO_ENVIRONMENT = /\b(music|decor|ambience|charging|temperature|scent\w*|cold air|drafts?|construction|signage|road works?|traffic)\b/i;
+
+/**
+ * Categories whose issue names carry no keyword of their own ("Call Handling Etiquette").
+ * Operating Systems, Tech Issues and Internal Operations have no standing owner in the
+ * rulebook, so they stay with their department's workload balancing.
+ */
+function categoryRule(i: PolicyInput): RoutingRuleId | null {
+  if (i.category === "Customer Service and Communication") return "member_sales";
+  if (i.category === "Miscellaneous") return has(STUDIO_ENVIRONMENT, i.subcategory) ? "facilities" : "member_sales";
+  return null;
+}
+
 export function keywordRule(i: PolicyInput): RoutingRuleId | null {
-  return RULES.find((r) => r.match(i))?.id ?? null;
+  return RULES.find((r) => r.match(i))?.id ?? categoryRule(i);
 }
 
 export function decideOwnership(i: PolicyInput, _roundRobinIndex?: (team: string) => number, ai?: AiRouting | null): PolicyDecision | null {

@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { useAppStore } from "@/lib/iris/store";
+import { isAtRisk, isEscalated, isOpen, isPastSla, needsEscalationView, ownedBy, reportedBy } from "@/lib/iris/ticket-rules";
 import { ALL_TICKETS, isMine, getAssignee, getStudio, getDepartment, Ticket } from "@/lib/iris/sample-tickets";
 import { STUDIOS, DEPARTMENTS, EMPLOYEES, EMPLOYEE_MAP, Priority } from "@/lib/iris/types";
 import { PriorityBadge, StatusBadge, SLABadge, StudioBadge } from "../badges";
@@ -57,8 +58,6 @@ const SORTS = { created: "Newest", updated: "Last updated", priority: "Priority"
 type SortKey = keyof typeof SORTS;
 
 type Scope = "open" | "all" | "done";
-const DONE = new Set(["resolved", "closed"]);
-const isOpen = (t: Ticket) => !DONE.has(t.status);
 
 type ColKey = "ticket" | "priority" | "status" | "studio" | "owner" | "sla" | "created" | "updated";
 const STATUS_RANK: Record<string, number> = { open: 0, in_progress: 1, awaiting_response: 2, escalated: 3, resolved: 4, closed: 5 };
@@ -76,12 +75,12 @@ const COLUMN_SORT: Record<ColKey, (t: Ticket) => string | number> = {
 const QUICK = [
   { id: "mine", label: "Mine", icon: User, test: (t: Ticket, me: string) => isMine(t, me) },
   { id: "unassigned", label: "Unassigned", icon: UserX, test: (t: Ticket) => !t.assigneeId },
-  { id: "breached", label: "Breached", icon: Siren, test: (t: Ticket) => t.slaStatus === "breached" },
-  { id: "at_risk", label: "At risk", icon: AlertTriangle, test: (t: Ticket) => t.slaStatus === "at_risk" },
+  { id: "breached", label: "Past SLA", icon: Siren, test: (t: Ticket) => isPastSla(t) },
+  { id: "at_risk", label: "At risk", icon: AlertTriangle, test: (t: Ticket) => isAtRisk(t) },
   { id: "urgent", label: "P0–P1", icon: Flame, test: (t: Ticket) => t.priority === "P0" || t.priority === "P1" },
   { id: "today", label: "Today", icon: Sun, test: (t: Ticket) => new Date(t.createdAt).toDateString() === new Date().toDateString() },
   { id: "stale", label: "Stale 3d+", icon: Hourglass, test: (t: Ticket) => isOpen(t) && Date.now() - new Date(t.updatedAt).getTime() > 3 * 86400_000 },
-  { id: "escalated", label: "Escalated", icon: TrendingUp, test: (t: Ticket) => t.status === "escalated" || (t.escalationLevel ?? 0) > 0 },
+  { id: "escalated", label: "Escalated", icon: TrendingUp, test: (t: Ticket) => isEscalated(t) },
 ] as const;
 type QuickId = (typeof QUICK)[number]["id"];
 
@@ -91,7 +90,7 @@ const STATUS_LABEL: Record<string, string> = {
 };
 const PRIORITY_RANK: Record<Priority, number> = { P0: 0, P1: 1, P2: 2, P3: 3 };
 const SLA_RANK: Record<string, number> = { breached: 0, at_risk: 1, on_track: 2, paused: 3 };
-const SLA_LABEL: Record<string, string> = { breached: "Breached", at_risk: "At risk", on_track: "On track", paused: "Paused" };
+const SLA_LABEL: Record<string, string> = { breached: "Past SLA", at_risk: "At risk", on_track: "On track", paused: "Paused" };
 
 function ageBucket(t: Ticket) {
   const d = (Date.now() - new Date(t.createdAt).getTime()) / 86400_000;
@@ -165,11 +164,13 @@ export function AllTicketsView({ filterMode = "all" }: { filterMode?: "all" | "m
     setQuick(next);
   };
 
+  // My Tickets opens on what you own, which is what the menu badge counts.
+  const [relation, setRelation] = React.useState<"owned" | "reported">("owned");
   const myDepartment = currentUser.departmentCode || EMPLOYEE_MAP[currentUser.id]?.departmentCode || null;
   const base = React.useMemo(() => {
     let r = [...ALL_TICKETS];
-    if (filterMode === "my") r = r.filter((t) => isMine(t, currentUser.id));
-    else if (filterMode === "escalations") r = r.filter((t) => t.status === "escalated" || t.slaStatus === "breached" || t.slaStatus === "at_risk");
+    if (filterMode === "my") r = r.filter((t) => (relation === "owned" ? ownedBy : reportedBy)(t, currentUser.id));
+    else if (filterMode === "escalations") r = r.filter((t) => needsEscalationView(t));
     else if (filterMode === "department") {
       // Every ticket routed to the signed-in user's department, or owned by anyone in it.
       const dept = myDepartment;
@@ -184,7 +185,7 @@ export function AllTicketsView({ filterMode = "all" }: { filterMode?: "all" | "m
     }
     return r;
     // dataVersion: ALL_TICKETS changes in place
-  }, [filterMode, currentUser.id, myDepartment, dataVersion]);
+  }, [filterMode, relation, currentUser.id, myDepartment, dataVersion]);
 
   const counts = React.useMemo(() => ({
     open: base.filter(isOpen).length,
@@ -213,7 +214,7 @@ export function AllTicketsView({ filterMode = "all" }: { filterMode?: "all" | "m
     if (ticketFilters.department.length) {
       r = r.filter((t) => (t.departmentCodes?.length ? t.departmentCodes : t.departmentCode ? [t.departmentCode] : []).some((c) => ticketFilters.department.includes(c)));
     }
-    if (ticketFilters.slaStatus.length) r = r.filter((t) => ticketFilters.slaStatus.includes(t.slaStatus));
+    if (ticketFilters.slaStatus.length) r = r.filter((t) => ticketFilters.slaStatus.includes(isPastSla(t) ? "breached" : t.slaStatus));
     const s = [...r];
     const time = (d: string | Date) => new Date(d).getTime();
     if (sortBy === "created") s.sort((a, b) => time(b.createdAt) - time(a.createdAt) || b.ticketId.localeCompare(a.ticketId, undefined, { numeric: true }));
@@ -236,9 +237,9 @@ export function AllTicketsView({ filterMode = "all" }: { filterMode?: "all" | "m
   // key: workspace state (status, owners, drafts) must reset when moving between tickets.
   if (selectedTicket) return <TicketWorkspace key={selectedTicket.id} ticket={selectedTicket} />;
 
-  const titles: Record<string, string> = { all: "All Tickets", my: "My Tickets", department: myDepartment ? `${DEPARTMENTS.find((d) => d.code === myDepartment)?.name ?? myDepartment} Queue` : "Department Queue", escalations: "Escalations & SLA Risks" };
+  const titles: Record<string, string> = { all: "All Tickets", my: "My Tickets", department: myDepartment ? `${DEPARTMENTS.find((d) => d.code === myDepartment)?.name ?? myDepartment} Queue` : "Department Queue", escalations: "Escalated or past SLA" };
   const filtersActive = quick.size > 0 || ticketFilters.priority.length + ticketFilters.status.length + ticketFilters.studio.length + ticketFilters.department.length + ticketFilters.slaStatus.length > 0 || Boolean(ticketFilters.search);
-  const breached = tickets.filter((t) => t.slaStatus === "breached").length;
+  const breached = tickets.filter((t) => isPastSla(t)).length;
   const unassigned = tickets.filter((t) => !t.assigneeId).length;
 
   return (
@@ -249,10 +250,21 @@ export function AllTicketsView({ filterMode = "all" }: { filterMode?: "all" | "m
           <h1 className="text-xl font-semibold tracking-tight">{titles[filterMode]}</h1>
           <p className="text-sm text-muted-foreground mt-0.5">
             <span className="font-medium text-foreground">{tickets.length}</span> shown
-            {breached > 0 && <> · <span className="text-rose-600 dark:text-rose-400">{breached} breached</span></>}
+            {breached > 0 && <> · <span className="text-rose-600 dark:text-rose-400">{breached} past SLA</span></>}
             {unassigned > 0 && <> · <span className="text-amber-600 dark:text-amber-400">{unassigned} unassigned</span></>}
           </p>
         </div>
+        <div className="flex items-center gap-2 flex-wrap">
+        {filterMode === "my" && (
+          <div className="flex items-center bg-muted/60 rounded-lg p-0.5" role="tablist" aria-label="Your part in the ticket">
+            {([["owned", "Owned by me"], ["reported", "Reported by me"]] as const).map(([id, label]) => (
+              <button key={id} role="tab" aria-selected={relation === id} onClick={() => setRelation(id)}
+                className={cn("px-3 h-7 rounded-md text-[12px] font-medium transition-colors", relation === id ? "bg-background shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground")}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="flex items-center bg-muted/60 rounded-lg p-0.5" role="tablist" aria-label="Ticket scope">
           {(["open", "all", "done"] as Scope[]).map((s) => (
             <button key={s} role="tab" aria-selected={scope === s} onClick={() => setScope(s)}
@@ -261,6 +273,7 @@ export function AllTicketsView({ filterMode = "all" }: { filterMode?: "all" | "m
               <span className="ml-1.5 text-[10px] tabular-nums text-muted-foreground">{counts[s]}</span>
             </button>
           ))}
+        </div>
         </div>
       </div>
 
@@ -336,7 +349,7 @@ export function AllTicketsView({ filterMode = "all" }: { filterMode?: "all" | "m
           <div className="text-[13px] text-muted-foreground">No tickets match.{scope === "open" ? " Switch to All to include resolved tickets." : ""}</div>
         </div>
       ) : view === "board" ? (
-        <Board tickets={tickets} columnOf={(t) => t.status} columns={STATUS_ORDER.filter((s) => scope !== "open" || !DONE.has(s))} label={(k) => STATUS_LABEL[k] ?? k} onSelect={selectTicket} />
+        <Board tickets={tickets} columnOf={(t) => t.status} columns={STATUS_ORDER.filter((s) => scope !== "open" || isOpen({ status: s }))} label={(k) => STATUS_LABEL[k] ?? k} onSelect={selectTicket} />
       ) : view === "owners" ? (
         <Board tickets={tickets} columnOf={(t) => getAssignee(t)?.name ?? "Unassigned"}
           columns={[...new Set(tickets.map((t) => getAssignee(t)?.name ?? "Unassigned"))].sort((a, b) => (a === "Unassigned" ? -1 : b === "Unassigned" ? 1 : a.localeCompare(b)))}
@@ -405,7 +418,7 @@ function Grouped({ tickets, g1, g2, render }: { tickets: Ticket[]; g1: GroupKey;
 }
 
 function GroupHeader({ label, kind, tickets, open, onToggle, level }: { label: string; kind: string; tickets: Ticket[]; open: boolean; onToggle: () => void; level: 1 | 2 }) {
-  const breached = tickets.filter((t) => t.slaStatus === "breached").length;
+  const breached = tickets.filter((t) => isPastSla(t)).length;
   const urgent = tickets.filter((t) => t.priority === "P0" || t.priority === "P1").length;
   const unassigned = tickets.filter((t) => !t.assigneeId).length;
   return (
@@ -417,7 +430,7 @@ function GroupHeader({ label, kind, tickets, open, onToggle, level }: { label: s
       <Badge variant="secondary" className="h-4 px-1.5 text-[10px] tabular-nums">{tickets.length}</Badge>
       <span className="ml-auto flex items-center gap-2 text-[10px] tabular-nums">
         {urgent > 0 && <span className="text-orange-600 dark:text-orange-400">{urgent} P0–P1</span>}
-        {breached > 0 && <span className="text-rose-600 dark:text-rose-400">{breached} breached</span>}
+        {breached > 0 && <span className="text-rose-600 dark:text-rose-400">{breached} past SLA</span>}
         {unassigned > 0 && <span className="text-amber-600 dark:text-amber-400">{unassigned} unassigned</span>}
       </span>
     </button>
@@ -506,7 +519,7 @@ function Table({ tickets, compact, onSelect, selectedIds, onToggle, onToggleAll,
               return (
                 <tr key={t.id} onClick={() => onSelect(t.id)}
                   className={cn("cursor-pointer transition-[background-color,opacity] group hover:bg-primary/[.04]", sel && "bg-primary/[.06]", !isOpen(t) && "bg-muted/50 dark:bg-muted/30",
-                    t.slaStatus === "breached" && "shadow-[inset_3px_0_0_0_rgb(244_63_94)]", t.slaStatus === "at_risk" && "shadow-[inset_3px_0_0_0_rgb(245_158_11)]")}>
+                    isPastSla(t) && "shadow-[inset_3px_0_0_0_rgb(244_63_94)]", isAtRisk(t) && "shadow-[inset_3px_0_0_0_rgb(245_158_11)]")}>
                   <td className={cn(pad, "w-8")} onClick={(e) => { e.stopPropagation(); onToggle(t.id); }}>
                     {sel ? <CheckSquare className="w-3.5 h-3.5 text-primary" /> : <Square className="w-3.5 h-3.5 text-muted-foreground opacity-40 group-hover:opacity-100" />}
                   </td>
@@ -529,7 +542,7 @@ function Table({ tickets, compact, onSelect, selectedIds, onToggle, onToggleAll,
                   <td className={pad}><StatusBadge status={t.status} /></td>
                   {!compact && <td className={cn(pad, "whitespace-nowrap")}>{getStudio(t)?.name ?? <span className="text-muted-foreground">-</span>}</td>}
                   <td className={cn(pad, "max-w-[180px]")}><Owner t={t} /></td>
-                  <td className={pad}><SLABadge status={t.slaStatus} targetDate={t.slaResolutionTarget} /></td>
+                  <td className={pad}><SLABadge ticket={t} /></td>
                   <td className={cn(pad, "text-[11px] text-muted-foreground tabular-nums whitespace-nowrap")} title={formatDateTime(t.createdAt)}>{formatDateTime(t.createdAt)}</td>
                   <td className={cn(pad, "text-right text-[11px] text-muted-foreground tabular-nums whitespace-nowrap")}>{formatRelativeTime(t.updatedAt)}</td>
                 </tr>
@@ -562,7 +575,7 @@ function TicketCard({ t, onSelect, dense }: { t: Ticket; onSelect: (id: string) 
   return (
     <button onClick={() => onSelect(t.id)}
       className={cn("w-full text-left iris-card p-3 hover:border-primary/40 hover:shadow-md transition-all border border-border/70", !isOpen(t) && "bg-muted/50 dark:bg-muted/30",
-        t.slaStatus === "breached" && "border-l-[3px] border-l-rose-500", t.slaStatus === "at_risk" && "border-l-[3px] border-l-amber-500")}>
+        isPastSla(t) && "border-l-[3px] border-l-rose-500", isAtRisk(t) && "border-l-[3px] border-l-amber-500")}>
       <div className="flex items-center gap-1.5 mb-1.5">
         <PriorityBadge priority={t.priority} />
         {!dense && <StatusBadge status={t.status} />}
@@ -575,7 +588,7 @@ function TicketCard({ t, onSelect, dense }: { t: Ticket; onSelect: (id: string) 
       </div>
       {!dense && (
         <>
-          <div className="mt-2 flex items-center justify-between gap-2"><Owner t={t} /><SLABadge status={t.slaStatus} targetDate={t.slaResolutionTarget} /></div>
+          <div className="mt-2 flex items-center justify-between gap-2"><Owner t={t} /><SLABadge ticket={t} /></div>
           <div className="mt-1.5"><SmartBadges ticket={t} variant="xs" /></div>
         </>
       )}
@@ -689,7 +702,7 @@ function Split({ tickets, preview, setPreview, onOpen }: { tickets: Ticket[]; pr
         <div className="iris-card p-5 max-h-[74vh] overflow-y-auto iris-scrollbar">
           <div className="flex items-center gap-2 flex-wrap mb-2">
             <span className="text-[11px] font-mono text-muted-foreground">{t.ticketId}</span>
-            <PriorityBadge priority={t.priority} /><StatusBadge status={t.status} /><SLABadge status={t.slaStatus} targetDate={t.slaResolutionTarget} />
+            <PriorityBadge priority={t.priority} /><StatusBadge status={t.status} /><SLABadge ticket={t} />
             <Button size="sm" className="h-7 text-[11px] ml-auto" onClick={() => onOpen(t.id)}>Open ticket</Button>
           </div>
           <h2 className="text-[17px] font-semibold leading-snug">{t.title}</h2>

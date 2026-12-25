@@ -11,18 +11,16 @@ import { aiClassify, INTAKE_MODEL, type ClassifyContext } from "./ai-classify";
 import { loadEffectiveAiConfig } from "./ai-config";
 import { classify, extractFields, taxonomy } from "./intake";
 import { fetchTicket } from "./tickets";
-import { applyInfoOnlyPolicy } from "./info-only";
+import { createTicket } from "./create-ticket";
 import { autoLinkTicket } from "./auto-link";
 import { searchMembers, REGION_LABEL, configuredRegions } from "./momence-core";
 import { getMemberBookings } from "./momence-extra";
 import { matchStudio } from "@/lib/iris/aliases";
 import { notifyTicketEvent } from "./notify";
 import { enrichTicket } from "./ai-enrich";
-import { evaluateRoutingRules, selectBestAssignee, type AssignableEmployee, type RoutingRuleRow } from "@/lib/iris/routing-engine";
-import { decideOwnership, policyCollectedInfo, type AiRouting } from "@/lib/iris/ownership-policy";
-import { computeSlaTargets, type BusinessHoursMap } from "@/lib/iris/sla-calculator";
+import type { AiRouting } from "@/lib/iris/ownership-policy";
 import {
-  emailPromptText, htmlToText, isStaffEmail, junkReason, parseAddress, safeFileName, staffDomains, type Address,
+  emailPromptText, htmlToText, isStaffEmail, junkReason, newReplyText, parseAddress, replyReferences, ticketNumberInReply, safeFileName, staffDomains, type Address,
 } from "@/lib/iris/email-intake";
 
 /**
@@ -249,6 +247,15 @@ export async function processInboundMessage(logId: string, ref: { messageId: str
     if (isStaffEmail(from.email, staffDomains()) && !staff) {
       console.warn("[email-intake] staff-looking sender without DKIM/DMARC pass; filing as non-staff", from.email);
     }
+    // A reply to something already ticketed belongs on that ticket. A retry carries on where it
+    // stopped below, so only a message without a ticket of its own is matched.
+    const thread = await openTicketFor(logId, { headers: msg.headers ?? null, subject, staff });
+    if (thread.open) {
+      await addReply(logId, thread.open, { from, staff, subject, text, files, rfcId: msg.rfc_message_id ?? null });
+      await finish(logId, "processed", null, thread.open, { ...meta, reply: true });
+      return;
+    }
+
     const prompt = emailPromptText({ from: from.name ? `${from.name} <${from.email}>` : from.email, subject, text, attachments: files.map((f) => f.filename ?? "file") });
 
     const aiCfg = await loadEffectiveAiConfig();
@@ -284,6 +291,15 @@ export async function processInboundMessage(logId: string, ref: { messageId: str
       (await fileTicket({ from, staff, subject, text, read, aiOn: aiOn && aiCfg.autoTriage, received: msg.received_at ?? null, momence }));
     if (!resumed) {
       // Recorded straight away (with the rfc id, for the duplicate check) so a failure below keeps the link.
+      // The conversation continues a finished ticket: keep the two connected.
+      if (thread.finished) {
+        await asSystem((c) =>
+          c.query(
+            `update iris.tickets set related_ticket_ids = array(select distinct unnest(coalesce(related_ticket_ids, '{}') || $2::text)) where id = $1`,
+            [ticketId, thread.finished],
+          ),
+        ).catch((e) => console.error("[email-intake] link to earlier ticket failed", e));
+      }
       await asSystem((c) =>
         c.query("update iris.webhook_events set ticket_id = $2, payload = payload || $3::jsonb where id = $1", [
           logId,
@@ -327,9 +343,75 @@ export async function processInboundMessage(logId: string, ref: { messageId: str
   }
 }
 
+// ── Replies ──────────────────────────────────────────────────────────────────
+
+/**
+ * The ticket an email continues. Matched on the ids of earlier emails in the thread, or on
+ * the ticket number in the subject for verified staff only (anyone can type a number).
+ * A finished ticket is never written to: a reply there may be a new problem, so it gets a
+ * ticket of its own, linked to the old one.
+ */
+async function openTicketFor(
+  logId: string,
+  m: { headers: Record<string, string | string[]> | null; subject: string | null; staff: boolean },
+): Promise<{ open: string | null; finished: string | null }> {
+  const refs = replyReferences(m.headers);
+  const number = m.staff ? ticketNumberInReply(m.subject) : null;
+  if (!refs.length && !number) return { open: null, finished: null };
+  return asSystem(async (c) => {
+    const own = (await c.query("select ticket_id from iris.webhook_events where id = $1", [logId])).rows[0]?.ticket_id;
+    if (own) return { open: null, finished: null };
+    const t = (
+      await c.query<{ id: string; ticket_id: string; status: string }>(
+        `select t.id, t.ticket_id, t.status
+           from iris.tickets t
+          where t.ticket_id = $3
+             or t.id in (select w.ticket_id from iris.webhook_events w
+                          where w.provider = $1 and w.ticket_id is not null and w.payload->>'rfc_message_id' = any($2::text[]))
+          order by (t.status not in ('resolved', 'closed')) desc, t.created_at desc
+          limit 1`,
+        [PROVIDER, refs, number],
+      )
+    ).rows[0];
+    if (!t) return { open: null, finished: null };
+    return ["resolved", "closed"].includes(t.status) ? { open: null, finished: t.ticket_id } : { open: t.id, finished: null };
+  });
+}
+
+/** Adds an emailed reply to its ticket as a comment and tells the owners. */
+async function addReply(
+  logId: string,
+  ticketId: string,
+  m: { from: Address; staff: boolean; subject: string | null; text: string; files: MailtrapAttachment[]; rfcId: string | null },
+) {
+  const author = m.from.name ?? m.from.email;
+  const content = `[Email reply from ${m.from.email}]\n${newReplyText(m.text)}`.slice(0, 10000);
+  // The comment and the log entry's ticket commit together, so a retry can't post it twice.
+  const commentId = await asSystem(async (c) => {
+    const id = (
+      await c.query<{ id: string }>(
+        `insert into iris.ticket_comments (ticket_id, author_name, content, is_internal) values ($1, $2, $3, true) returning id`,
+        [ticketId, author, content],
+      )
+    ).rows[0].id;
+    await c.query("update iris.webhook_events set ticket_id = $2, payload = payload || $3::jsonb where id = $1", [
+      logId, ticketId, JSON.stringify({ rfc_message_id: m.rfcId, from: m.from.email }),
+    ]);
+    return id;
+  });
+  if (m.files.length) await storeAttachments(ticketId, m.files).catch((e) => console.error("[email-intake] reply attachments failed", e));
+  notifyTicketEvent("comment_added", { id: ticketId, title: "" }, null, {
+    dedupe: `comment:${commentId}`,
+    comment: { author, content, isInternal: true },
+  });
+}
+
 // ── Ticket ───────────────────────────────────────────────────────────────────
 
-type Employee = AssignableEmployee & {
+type Employee = {
+  id: string;
+  department_code: string;
+  studio_codes: string[];
   name: string;
   email: string | null;
   role: string | null;
@@ -348,29 +430,19 @@ async function fileTicket(i: {
   momence: MemberStudio | null;
 }): Promise<string> {
   return asSystem(async (c) => {
-    const [employeesRes, studiosRes, deptRes, rulesRes, settingsRes] = await Promise.all([
+    const [employeesRes, studiosRes, deptRes] = await Promise.all([
       c.query<Employee>(
-        `select id, name, email::text as email, role, title, skills, department_code, studio_codes, availability, workload,
-                max_workload, escalation_order, is_active
+        `select id, name, email::text as email, role, title, skills, department_code, studio_codes
            from employees where is_active`,
       ),
       c.query<{ code: string; name: string; city: string }>("select code, name, city from studios where is_active"),
       c.query<{ code: string; name: string; description: string | null; head_employee_id: string | null }>(
         "select code, name, description, head_employee_id from departments where is_active is not false",
       ),
-      c.query<RoutingRuleRow>(
-        "select id, name, condition, department_code, priority, sort_order, is_active from routing_rules where is_active = true order by sort_order, name",
-      ),
-      c.query<{ key: string; value: unknown }>(
-        `select key, value from app_settings
-          where key in ('routing.auto_assign', 'routing.load_balance', 'routing.studio_affinity',
-                        'routing.round_robin_fallback', 'routing.require_acknowledgment', 'sla.business_hours')`,
-      ),
     ]);
     const employees = employeesRes.rows;
     const studios = studiosRes.rows;
     const departments = deptRes.rows;
-    const settings = Object.fromEntries(settingsRes.rows.map((r) => [r.key, r.value]));
 
     const reporter = i.staff ? employees.find((e) => e.email?.toLowerCase() === i.from.email) ?? null : null;
     const read = i.read;
@@ -454,88 +526,22 @@ async function fileTicket(i: {
     const body = read?.description?.trim() || i.text.slice(0, 4000);
     const description = `${header.join("\n")}\n\n${body}`.slice(0, 10000);
 
-    // Routing rules → ownership policy → AI owner (same dept) → workload → dept head.
-    const routed = evaluateRoutingRules(rulesRes.rows, {
-      category, subcategory, priority, studioCode, studioCity, departmentCode: department, source: "email", tags: [], title, description,
+    const id = await createTicket(c, {
+      title, description, category, subcategory, priority, source: "email",
+      studioCode, cityHint: studioCity, departmentCode: department,
+      tags: ["via-email", i.staff ? "staff-forward" : "member-email"],
+      reporterEmployeeId: reporter?.id ?? null,
+      aiRouting,
+      suggestedOwnerId: aiOwner,
+      affectedClient: i.momence?.memberName ?? memberName ?? memberEmail ?? null,
+      clientMomenceId: i.momence?.memberId ?? null,
+      collectedInfo: {
+        _email: { from: i.from.email, from_name: i.from.name, subject: i.subject, staff: i.staff, received_at: i.received, classified_by: classifiedBy },
+        ...(memberEmail ? { memberEmail } : {}),
+        ...(memberPhone ? { memberPhone } : {}),
+        ...(i.momence ? { _momence_lookup: { ...i.momence, studioVia } } : {}),
+      },
     });
-    if (routed.matchedRule?.department_code && routed.matchedRule.department_code !== "Any") department = routed.matchedRule.department_code;
-    else if (!department) department = routed.departmentCode;
-    if (routed.matchedRule && routed.priority) priority = routed.priority as typeof priority;
-
-    let assigneeId: string | null = null;
-    let ownerIds: string[] = [];
-    let departmentCodes: string[] = [];
-    const collected: Record<string, unknown> = {
-      _email: { from: i.from.email, from_name: i.from.name, subject: i.subject, staff: i.staff, received_at: i.received, classified_by: classifiedBy },
-      ...(memberEmail ? { memberEmail } : {}),
-      ...(memberPhone ? { memberPhone } : {}),
-      ...(i.momence ? { _momence_lookup: { ...i.momence, studioVia } } : {}),
-    };
-    if (routed.matchedRule) collected._routed_by_rule = routed.matchedRule.name;
-
-    const policyInput = { category, subcategory, title, description, studioCode, studioCity, reporterEmployeeId: reporter?.id ?? null, departmentCode: department };
-    const policy = decideOwnership(policyInput, undefined, aiRouting);
-    if (policy) {
-      assigneeId = policy.assigneeId;
-      ownerIds = policy.ownerIds;
-      if (policy.departmentCodes.length) {
-        departmentCodes = [...policy.departmentCodes];
-        department = policy.departmentCodes[0];
-      }
-      Object.assign(collected, policyCollectedInfo(policy));
-    } else {
-      const aiPick = aiOwner ? employees.find((e) => e.id === aiOwner && e.department_code === department) : undefined;
-      if (aiPick) assigneeId = aiPick.id;
-      else if (department && settings["routing.auto_assign"] !== false) {
-        assigneeId =
-          selectBestAssignee(employees, {
-            departmentCode: department,
-            studioCode: studioCode ?? undefined,
-            flags: {
-              autoAssign: true,
-              loadBalance: settings["routing.load_balance"] !== false,
-              studioAffinity: settings["routing.studio_affinity"] !== false,
-              roundRobinFallback: settings["routing.round_robin_fallback"] !== false,
-              requireAcknowledgment: Boolean(settings["routing.require_acknowledgment"]),
-            },
-          }) ?? departments.find((d) => d.code === department)?.head_employee_id ?? null;
-      }
-    }
-    if (settings["routing.require_acknowledgment"] === true && (assigneeId || ownerIds.length)) collected._requires_acknowledgment = true;
-
-    const tags = ["via-email", i.staff ? "staff-forward" : "member-email"];
-    const { rows } = await c.query(
-      `insert into tickets (title, description, category, subcategory, priority, studio_code, department_code,
-         assignee_id, reporter_id, affected_client, tags, source, collected_info, department_codes, assignee_ids, client_momence_id)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'email',$12::jsonb,$13,$14,$15)
-       returning id, created_at`,
-      [
-        title, description, category, subcategory, priority, studioCode, department, assigneeId, reporter?.id ?? null,
-        i.momence?.memberName ?? memberName ?? memberEmail ?? null, tags, JSON.stringify(collected), departmentCodes, ownerIds,
-        i.momence?.memberId ?? null,
-      ],
-    );
-    const id = rows[0].id as string;
-
-    const slaDef = (
-      await c.query<{ response_target_mins: number; resolution_target_mins: number; response_target_days: number | null; resolution_target_days: number | null; business_hours_only: boolean }>(
-        "select response_target_mins, resolution_target_mins, response_target_days, resolution_target_days, business_hours_only from sla_definitions where priority = $1 limit 1",
-        [priority],
-      )
-    ).rows[0];
-    if (slaDef?.business_hours_only || slaDef?.response_target_days || slaDef?.resolution_target_days) {
-      const t = computeSlaTargets({
-        createdAt: rows[0].created_at ? new Date(rows[0].created_at) : new Date(),
-        responseTargetMins: Number(slaDef.response_target_mins),
-        resolutionTargetMins: Number(slaDef.resolution_target_mins),
-        responseTargetDays: slaDef.response_target_days,
-        resolutionTargetDays: slaDef.resolution_target_days,
-        businessHoursOnly: true,
-        businessHours: (settings["sla.business_hours"] ?? null) as BusinessHoursMap | null,
-      });
-      await c.query("update tickets set sla_response_target = $2, sla_resolution_target = $3 where id = $1", [id, t.slaResponseTarget, t.slaResolutionTarget]);
-    }
-    await applyInfoOnlyPolicy(c, id);
     // Savepoint: an auto-link failure (e.g. a deadlock) must not abort the transaction
     // and silently roll back the ticket itself.
     await c.query("savepoint auto_link");

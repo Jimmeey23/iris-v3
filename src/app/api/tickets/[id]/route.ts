@@ -4,6 +4,7 @@ import { dbError, requireSession } from "@/lib/server/auth";
 import { enforceRateLimit, userKey } from "@/lib/server/rate-limit";
 import { fetchTicket } from "@/lib/server/tickets";
 import { INFO_ONLY_TAG, applyInfoOnlyPolicy, releaseInfoOnly } from "@/lib/server/info-only";
+import { ownerForDepartment, rerouteTicket, routingFacts, withFullAccess } from "@/lib/server/create-ticket";
 import { slaTargetsFor } from "@/lib/server/sla-targets";
 import { enrichTicket } from "@/lib/server/ai-enrich";
 import { notifyTicketEvent, statusEvent } from "@/lib/server/notify";
@@ -272,8 +273,23 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
         sets.push(`sla_status = case when sla_status = 'paused' then 'paused' else 'on_track' end`);
       }
 
+      const routedBefore = await routingFacts(c, id);
       vals.push(id);
       await c.query(`update tickets set ${sets.join(", ")} where id = $${vals.length}`, vals);
+
+      // An owner chosen by a person stays put when the ticket is later recategorised.
+      const ownersPicked = b.assigneeId !== undefined || Array.isArray(b.assigneeIds);
+      if (ownersPicked) {
+        await c.query(
+          `update tickets set collected_info = coalesce(collected_info, '{}'::jsonb)
+             || jsonb_build_object('_routing', coalesce(collected_info->'_routing', '{}'::jsonb) || '{"decided_by": "manual"}'::jsonb)
+            where id = $1`,
+          [id],
+        );
+      } else if (typeof b.departmentCode === "string" && b.departmentCode && b.status === undefined) {
+        // Handed to a department that wasn't on the ticket: someone there takes it.
+        await ownerForDepartment(c, id, b.departmentCode, cur.department_codes ?? []);
+      }
 
       if (b.acknowledge === true) {
         await c
@@ -314,8 +330,13 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
       if (now && (now.category !== cur.category || now.subcategory !== cur.subcategory)) {
         await releaseInfoOnly(c, id, { reopen: b.status === undefined });
       }
+      // New category or studio: the right owner and escalation chain may have changed too.
+      if (routedBefore && !ownersPicked && b.departmentCode === undefined && !Array.isArray(b.departmentCodes)) {
+        await rerouteTicket(c, id, routedBefore);
+      }
       await applyInfoOnlyPolicy(c, id);
-      return fetchTicket(c, id);
+      // Still shown once to whoever made the change, even if it has now left their queue.
+      return withFullAccess(c, () => fetchTicket(c, id));
     });
     if (!ticket) return NextResponse.json({ error: "Not found" }, { status: 404 });
     if (before) notifyPatchChanges(before, ticket, auth.session);
