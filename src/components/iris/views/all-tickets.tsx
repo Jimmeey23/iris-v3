@@ -23,8 +23,11 @@ import { TicketWorkspace } from "./ticket-workspace";
 import { SmartBadges } from "../smart-badges";
 import { SmartBulkActions } from "../smart-bulk-actions";
 import { useUserCollections, type SavedTicketView, MAX_SAVED_VIEWS } from "@/lib/iris/user-collections";
-import { Bookmark, BookmarkPlus, Trash2 } from "lucide-react";
+import { Bookmark, BookmarkPlus, Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { api } from "@/lib/iris/live-data";
+import { inRange, isSearchOnly, matchesSearch, parseTicketQuery, type TicketQuery } from "@/lib/iris/nl-filters";
+import { nextStepFor } from "@/lib/iris/next-step";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Options
@@ -206,9 +209,10 @@ export function AllTicketsView({ filterMode = "all" }: { filterMode?: "all" | "m
       r = r.filter((t) => q.test(t, currentUser.id));
     }
     if (ticketFilters.search) {
-      const q = ticketFilters.search.toLowerCase();
-      r = r.filter((t) => [t.title, t.ticketId, t.description, t.affectedClient, t.category, t.subcategory].some((v) => v?.toLowerCase().includes(q)));
+      r = r.filter((t) => matchesSearch([t.title, t.ticketId, t.description, t.affectedClient, t.category, t.subcategory, getAssignee(t)?.name], ticketFilters.search));
     }
+    if (ticketFilters.category.length) r = r.filter((t) => ticketFilters.category.includes(t.category));
+    if (ticketFilters.from || ticketFilters.to) r = r.filter((t) => inRange(String(t.createdAt), ticketFilters.from, ticketFilters.to));
     if (ticketFilters.priority.length) r = r.filter((t) => ticketFilters.priority.includes(t.priority));
     if (ticketFilters.status.length) r = r.filter((t) => ticketFilters.status.includes(t.status));
     if (ticketFilters.studio.length) r = r.filter((t) => t.studioCode && ticketFilters.studio.includes(t.studioCode));
@@ -227,6 +231,43 @@ export function AllTicketsView({ filterMode = "all" }: { filterMode?: "all" | "m
     return s;
   }, [base, scope, quick, ticketFilters, sortBy, currentUser.id]);
 
+  // Plain-language search: Enter turns the sentence into the filters below, all visible and removable.
+  const [asking, setAsking] = React.useState(false);
+  const askSeq = React.useRef(0);
+  const readSearch = (text: string) =>
+    parseTicketQuery(text, { categories: [...new Set(ALL_TICKETS.map((t) => t.category).filter(Boolean))], departments: DEPARTMENTS });
+  const canAsk = React.useMemo(() => {
+    const text = ticketFilters.search.trim();
+    if (!text) return false;
+    const p = readSearch(text);
+    return !p.sure || !isSearchOnly(p.query);
+  }, [ticketFilters.search, dataVersion]);
+  const ask = async () => {
+    const text = ticketFilters.search.trim();
+    if (!text || asking) return;
+    const parsed = readSearch(text);
+    // Just words: they already filter the list as typed, so leave the other filters alone.
+    if (parsed.sure && isSearchOnly(parsed.query)) return setTicketFilter("search", parsed.query.search);
+    let query: TicketQuery = parsed.query;
+    if (!parsed.sure) {
+      const seq = ++askSeq.current;
+      setAsking(true);
+      try {
+        query = (await api<{ query: TicketQuery | null }>("/api/tickets/search", { method: "POST", json: { text }, signal: AbortSignal.timeout(15000) })).query ?? query;
+      } catch {
+        /* AI unavailable: the rules' reading still works */
+      } finally {
+        setAsking(false);
+      }
+      // The box was edited while waiting: don't overwrite what the person is typing now.
+      if (seq !== askSeq.current || useAppStore.getState().ticketFilters.search.trim() !== text) return;
+    }
+    resetTicketFilters();
+    for (const k of ["search", "priority", "status", "studio", "department", "slaStatus", "category", "from", "to"] as const) setTicketFilter(k, query[k]);
+    setQuick(new Set(query.quick));
+    if (query.scope !== "all" || /\b(all|every|ever)\b/i.test(text)) setScope(query.scope);
+  };
+
   const toggleSelect = (id: string) => {
     const next = new Set(selectedIds);
     if (next.has(id)) next.delete(id); else next.add(id);
@@ -239,7 +280,7 @@ export function AllTicketsView({ filterMode = "all" }: { filterMode?: "all" | "m
   if (selectedTicket) return <TicketWorkspace key={selectedTicket.id} ticket={selectedTicket} />;
 
   const titles: Record<string, string> = { all: "All tickets", my: "My work", department: myDepartment ? `${DEPARTMENTS.find((d) => d.code === myDepartment)?.name ?? myDepartment}` : "My department", escalations: "Escalated or late" };
-  const filtersActive = quick.size > 0 || ticketFilters.priority.length + ticketFilters.status.length + ticketFilters.studio.length + ticketFilters.department.length + ticketFilters.slaStatus.length > 0 || Boolean(ticketFilters.search);
+  const filtersActive = quick.size > 0 || ticketFilters.priority.length + ticketFilters.status.length + ticketFilters.studio.length + ticketFilters.department.length + ticketFilters.slaStatus.length + ticketFilters.category.length > 0 || Boolean(ticketFilters.from || ticketFilters.to) || Boolean(ticketFilters.search);
   const breached = tickets.filter((t) => isPastSla(t)).length;
   const unassigned = tickets.filter((t) => !t.assigneeId).length;
 
@@ -281,10 +322,13 @@ export function AllTicketsView({ filterMode = "all" }: { filterMode?: "all" | "m
       {/* Toolbar */}
       <div className="iris-card-elevated p-2.5 space-y-2.5">
         <div className="flex items-center gap-2 flex-wrap">
-          <div className="relative flex-1 min-w-[200px] max-w-sm">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground pointer-events-none" />
-            <Input placeholder="Search title, ID, member, category…" value={ticketFilters.search}
-              onChange={(e) => setTicketFilter("search", e.target.value)} className="h-8 pl-8 text-[12px]" aria-label="Search tickets" />
+          <div className="relative w-full">
+            {asking ? <Loader2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-primary animate-spin" /> : <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" />}
+            <Input placeholder="Ask for tickets, e.g. unresolved bike issues in Bandra this month" value={ticketFilters.search}
+              onChange={(e) => setTicketFilter("search", e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void ask(); } }}
+              className="h-10 pl-9 pr-24 text-[13px]" aria-label="Search tickets" aria-describedby="search-hint" />
+            <span id="search-hint" className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-muted-foreground pointer-events-none">{canAsk ? "Press Enter" : ""}</span>
           </div>
           <FilterPopover label="Priority" options={["P0", "P1", "P2", "P3"]} selected={ticketFilters.priority} onChange={(v) => setTicketFilter("priority", v)} />
           <FilterPopover label="Status" options={STATUS_ORDER} optionLabels={STATUS_LABEL} selected={ticketFilters.status} onChange={(v) => setTicketFilter("status", v)} />
@@ -300,6 +344,13 @@ export function AllTicketsView({ filterMode = "all" }: { filterMode?: "all" | "m
             )}
           </div>
         </div>
+
+        {(ticketFilters.category.length > 0 || ticketFilters.from || ticketFilters.to) && (
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {ticketFilters.category.map((c) => <FilterChip key={c} label={c} onRemove={() => setTicketFilter("category", ticketFilters.category.filter((x) => x !== c))} />)}
+            {(ticketFilters.from || ticketFilters.to) && <FilterChip label={rangeLabel(ticketFilters.from, ticketFilters.to)} onRemove={() => { setTicketFilter("from", null); setTicketFilter("to", null); }} />}
+          </div>
+        )}
 
         <div className="flex items-center gap-1.5 flex-wrap">
           {QUICK.map((q) => {
@@ -443,6 +494,7 @@ function GroupHeader({ label, kind, tickets, open, onToggle, level }: { label: s
 // ─────────────────────────────────────────────────────────────────────────────
 
 const PAGE = 100;
+const stepOf = (t: Ticket) => nextStepFor(t, getAssignee(t)?.name ?? null);
 
 function Owner({ t, size = 5 }: { t: Ticket; size?: number }) {
   const a = getAssignee(t);
@@ -536,6 +588,7 @@ function Table({ tickets, compact, onSelect, selectedIds, onToggle, onToggleAll,
                           <span className="font-mono">{t.ticketId}</span><span>·</span><span className="truncate">{t.category}{t.subcategory ? ` › ${t.subcategory}` : ""}</span>
                         </div>
                         <div className="text-[13px] font-medium truncate group-hover:text-primary transition-colors">{t.title}</div>
+                        {isOpen(t) && <div className="text-[11.5px] text-muted-foreground truncate">{stepOf(t).waiting}</div>}
                       </>
                     )}
                   </td>
@@ -708,6 +761,10 @@ function Split({ tickets, preview, setPreview, onOpen }: { tickets: Ticket[]; pr
           </div>
           <h2 className="text-[17px] font-semibold leading-snug">{t.title}</h2>
           <div className="text-[12px] text-muted-foreground mt-1">{t.category}{t.subcategory ? ` › ${t.subcategory}` : ""}</div>
+          <div className="mt-3 rounded-lg bg-muted/40 px-3 py-2">
+            <p className="text-[13px] font-semibold">{stepOf(t).waiting}</p>
+            <p className="text-[12.5px] text-muted-foreground">{stepOf(t).next}</p>
+          </div>
           <div className="grid grid-cols-2 gap-3 mt-4 text-[12px]">
             <Fact label="Owner"><Owner t={t} size={6} /></Fact>
             <Fact label="Studio">{getStudio(t)?.name ?? "-"}</Fact>
@@ -850,6 +907,22 @@ function SavedViewsMenu({ canSave, onSave, onApply }: {
   );
 }
 
+const dayLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
+function rangeLabel(from: string | null, to: string | null) {
+  if (from && to) return from === to ? `Reported ${dayLabel(from)}` : `Reported ${dayLabel(from)} to ${dayLabel(to)}`;
+  return from ? `Reported since ${dayLabel(from)}` : `Reported until ${dayLabel(to!)}`;
+}
+
+/** A filter that has no menu of its own, shown so it can be seen and removed. */
+function FilterChip({ label, onRemove }: { label: string; onRemove: () => void }) {
+  return (
+    <span className="inline-flex items-center gap-1 h-7 pl-3 pr-1 rounded-full bg-primary/10 text-primary text-[11.5px] font-medium">
+      {label}
+      <button type="button" aria-label={`Remove filter: ${label}`} onClick={onRemove} className="p-1 rounded-full hover:bg-primary/15"><X className="w-3 h-3" /></button>
+    </span>
+  );
+}
+
 function describeView(v: SavedTicketView) {
   const f = v.filters;
   const parts = [v.scope === "open" ? "Open" : v.scope === "done" ? "Resolved" : "All"];
@@ -859,6 +932,8 @@ function describeView(v: SavedTicketView) {
   if (f.studio.length) parts.push(`${f.studio.length} studio`);
   if (f.department.length) parts.push(`${f.department.length} dept`);
   if (f.slaStatus.length) parts.push(`SLA ${f.slaStatus.join("/")}`);
+  if (f.category?.length) parts.push(f.category.join("/"));
+  if (f.from || f.to) parts.push(rangeLabel(f.from ?? null, f.to ?? null));
   if (v.quick.length) parts.push(`${v.quick.length} quick`);
   return parts.join(" · ");
 }

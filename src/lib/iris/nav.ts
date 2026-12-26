@@ -13,8 +13,15 @@ export type NavView = {
 export type NavSection = { id: string; label: string; views: NavView[] };
 
 export const NAV_SECTIONS: NavSection[] = [
+  {
+    id: "today",
+    label: "Today",
+    views: [
+      { view: "today", label: "Today" },
+      { view: "my_tickets", label: "My work" },
+    ],
+  },
   { id: "report", label: "Report", views: [{ view: "report", label: "Report an issue" }] },
-  { id: "work", label: "My work", views: [{ view: "my_tickets", label: "My work" }] },
   {
     id: "tickets",
     label: "Tickets",

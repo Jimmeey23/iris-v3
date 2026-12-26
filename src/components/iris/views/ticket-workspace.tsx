@@ -36,9 +36,15 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ArrowLeft, BellRing, CalendarClock, CheckCircle2, ChevronRight, Clock, Paperclip, PauseCircle, PlayCircle } from "lucide-react";
 
 export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
-  const { selectTicket, currentUser } = useAppStore();
+  const { selectTicket, closeTicket, currentUser } = useAppStore();
   const [activeTab, setActiveTab] = React.useState("issue");
   const updateRef = React.useRef<HTMLTextAreaElement>(null);
+  // Opened with "Update" on the Today screen: start typing straight away.
+  React.useEffect(() => {
+    if (!useAppStore.getState().focusUpdate) return;
+    useAppStore.setState({ focusUpdate: false });
+    updateRef.current?.focus();
+  }, []);
   const [status, setStatus] = React.useState<TicketStatus>(ticket.status);
   const [slaPaused, setSlaPaused] = React.useState(ticket.slaStatus === "paused");
   const [busy, setBusy] = React.useState(false);
@@ -192,7 +198,7 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
       {/* Always in view: which ticket this is and how to leave it. */}
       <header className="border-b border-border bg-background/80 backdrop-blur-xl">
         <div className="px-4 sm:px-6 py-3 max-w-[1400px] mx-auto flex items-start gap-3">
-          <Button variant="ghost" size="sm" className="h-8 px-2 text-[12px] shrink-0" onClick={() => selectTicket(null)}>
+          <Button variant="ghost" size="sm" className="h-8 px-2 text-[12px] shrink-0" onClick={closeTicket}>
             <ArrowLeft className="w-4 h-4" />
             <span className="max-sm:sr-only">Back</span>
           </Button>
@@ -316,9 +322,9 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
 
               <Tabs value={activeTab} onValueChange={setActiveTab}>
                 <TabsList className="h-10 w-full sm:w-auto">
-                  <TabsTrigger value="issue" className="text-[12.5px] px-3">What happened</TabsTrigger>
-                  <TabsTrigger value="history" className="text-[12.5px] px-3">Updates{notes ? ` (${notes})` : ""}</TabsTrigger>
-                  {!infoOnly && <TabsTrigger value="fix" className="text-[12.5px] px-3">How to fix it</TabsTrigger>}
+                  <TabsTrigger value="issue" className="text-[12.5px] px-3 max-sm:px-2 max-sm:text-[12px]">What happened</TabsTrigger>
+                  <TabsTrigger value="history" className="text-[12.5px] px-3 max-sm:px-2 max-sm:text-[12px]">Updates{notes ? ` (${notes})` : ""}</TabsTrigger>
+                  {!infoOnly && <TabsTrigger value="fix" className="text-[12.5px] px-3 max-sm:px-2 max-sm:text-[12px]">How to fix it</TabsTrigger>}
                 </TabsList>
 
                 <TabsContent value="issue" className="mt-3 space-y-4">
@@ -494,7 +500,7 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
                 <Fold title="Admin tools">
                   <div className="space-y-3">
                     {!done && !infoOnly && <NudgeCard key={ownerIds.join(",")} ticket={ticket} ownerIds={ownerIds} />}
-                    <AdminTicketControls ticket={ticket} infoOnly={infoOnly} onStatus={setStatus} onDeleted={() => selectTicket(null)} />
+                    <AdminTicketControls ticket={ticket} infoOnly={infoOnly} onStatus={setStatus} onDeleted={closeTicket} />
                   </div>
                 </Fold>
               )}

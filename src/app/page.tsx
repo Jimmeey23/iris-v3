@@ -16,6 +16,7 @@ const loading = () => (
   </div>
 );
 // Each screen is downloaded when it is first opened, so signing in does not wait for all of them.
+const TodayView = dynamic(() => import("@/components/iris/views/today").then((m) => m.TodayView), { loading });
 const OverviewView = dynamic(() => import("@/components/iris/views/overview").then((m) => m.OverviewView), { loading });
 const ReportView = dynamic(() => import("@/components/iris/views/report").then((m) => m.ReportView), { loading });
 const AIAssistantView = dynamic(() => import("@/components/iris/views/ai-assistant").then((m) => m.AIAssistantView), { loading });
@@ -56,6 +57,7 @@ export default function Home() {
       <IntroAnimation />
       <AuthGate>
       <AppShell>
+        {currentView === "today" && <TodayView />}
         {currentView === "overview" && <OverviewView />}
         {currentView === "report" && <ReportView />}
         {currentView === "feedback" && <FeedbackView />}

@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { useShallow } from "zustand/react/shallow";
 import { FeedbackButton } from "./feedback-dialog";
 import { useAppStore, ViewName } from "@/lib/iris/store";
+import { buildToday } from "@/lib/iris/today";
 import { useSettingsStore } from "@/lib/iris/settings-store";
 import { cn } from "@/lib/utils";
 import { IrisLogo } from "./iris-logo";
@@ -28,6 +29,7 @@ import {
   Search,
   Command,
   Moon,
+  ListChecks,
   Sun,
   Plus,
   AlertTriangle,
@@ -74,8 +76,8 @@ import { Member360Lookup } from "./member-360";
 import { OnlineUsers } from "./online-users";
 
 const SECTION_ICON: Record<string, React.ComponentType<{ className?: string }>> = {
+  today: ListChecks,
   report: SquarePen,
-  work: UserCircle,
   tickets: Ticket,
   feedback: MessageSquareText,
   insights: BarChart3,
@@ -126,6 +128,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     void dataVersion;
     return ALL_TICKETS.filter((t) => isOwner(t, currentUser.id) && t.status !== "resolved" && t.status !== "closed").length;
   }, [dataVersion, currentUser.id]);
+  const todayCount = React.useMemo(() => {
+    void dataVersion;
+    return buildToday(ALL_TICKETS, { me: currentUser.id, scope: "mine", canAssign: currentUser.tier !== "executive", ownerName: () => null }).now.length;
+  }, [dataVersion, currentUser.id, currentUser.tier]);
   const breachedCount = React.useMemo(() => {
     void dataVersion;
     return ALL_TICKETS.filter((t) => isPastSla(t)).length;
@@ -142,12 +148,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const toRead = receiptsLoaded ? allFeedback().filter((t) => isToRead(t, currentUser.id, receipts)).length : 0;
     const open = ALL_TICKETS.filter((t) => isOpen(t) && !isInfoOnly(t)).length;
     const badges: Record<string, { count: number; what: string } | undefined> = {
-      work: myOpenCount ? { count: myOpenCount, what: "open" } : undefined,
+      today: todayCount ? { count: todayCount, what: "to do now" } : undefined,
       tickets: open ? { count: open, what: "open" } : undefined,
       feedback: toRead ? { count: toRead, what: "to read" } : undefined,
     };
     return { lateCount: ALL_TICKETS.filter((t) => needsEscalationView(t)).length, badges };
-  }, [dataVersion, currentUser.id, myOpenCount, receipts, receiptsLoaded]);
+  }, [dataVersion, currentUser.id, todayCount, receipts, receiptsLoaded]);
   // Keep the list current while the tab is open: only changed tickets are fetched.
   useVisibleInterval(() => {
     void import("@/lib/iris/live-data").then((m) => m.syncTickets()).catch(() => undefined);
@@ -291,7 +297,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <button
           type="button"
           aria-label="IRIS home"
-          onClick={() => setCurrentView("overview")}
+          onClick={() => setCurrentView("today")}
           className="flex items-center gap-3 px-4 h-14 border-b border-sidebar-border shrink-0 hover:bg-sidebar-accent/50 transition-colors"
         >
           <div className="shrink-0 flex transition-transform hover:scale-105">

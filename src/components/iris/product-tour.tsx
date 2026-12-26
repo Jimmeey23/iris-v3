@@ -50,11 +50,11 @@ const STEPS: Step[] = [
     cta: "Start the tour",
   },
   {
-    id: "overview",
-    target: "nav-overview",
-    view: "overview",
-    title: "Insights",
-    body: "See what's open, what's urgent and what's due next at your studio.",
+    id: "today",
+    target: "nav-today",
+    view: "today",
+    title: "Today",
+    body: "Your starting point: what needs you now, what's waiting on someone, and what's on track. Each row says why it's there.",
   },
   {
     id: "open-ai",
@@ -90,7 +90,7 @@ const STEPS: Step[] = [
     id: "actions",
     target: "ticket-actions",
     title: "Update the ticket here",
-    body: "Start work, ask for more time, or Mark Resolved with one line on what you did. Fixed bikes and mics are checked again after 5 and 10 days — if it's broken again, the ticket reopens.",
+    body: "Start work, ask for more time, or Mark resolved with one line on what you did. Just below, type or say the latest and IRIS updates the ticket for you. Fixed bikes and mics are checked again after 5 and 10 days — if it's broken again, the ticket reopens.",
   },
   {
     id: "views",
@@ -303,7 +303,7 @@ export function ProductTour({ paletteOpen, openPalette }: { paletteOpen: boolean
   const next = React.useCallback(() => {
     if (isLast) {
       void completeTour();
-      setCurrentView("overview");
+      setCurrentView("today");
       return;
     }
     setIndex((i) => i + 1);

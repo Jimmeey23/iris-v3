@@ -18,6 +18,7 @@ import { useS, SettingsCard, Field, NativeSelect } from "@/components/iris/views
 // ─────────────────────────────────────────────────────────────────────────────
 
 const LANDING_VIEWS: Array<{ value: ViewName; label: string }> = [
+  { value: "today", label: "Today" },
   { value: "overview", label: "Overview Dashboard" },
   { value: "report", label: "Report an issue" },
   { value: "ai_assistant", label: "Ask IRIS" },
