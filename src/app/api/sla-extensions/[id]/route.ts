@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { asSystem } from "@/lib/server/db";
+import { TRAINING_LEADS } from "@/lib/iris/trainer-routing";
 import { dbError, requireSession } from "@/lib/server/auth";
 import { notifyTicketEvent } from "@/lib/server/notify";
 
@@ -31,7 +32,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/sla-ext
       ).rows[0];
       if (!r) return null;
       const isAdmin = session.role === "admin";
-      if (r.category === "Trainer Feedback" && !isAdmin) return null;
+      if (r.category === "Trainer Feedback" && !isAdmin && !TRAINING_LEADS.includes(session.employee_id ?? "")) return null;
       if (!isAdmin && r.approver_employee_id !== session.employee_id) {
         throw Object.assign(new Error("Only the requester's reporting manager can decide this"), { code: "42501" });
       }

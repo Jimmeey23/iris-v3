@@ -1,6 +1,8 @@
 import "server-only";
 import { after } from "next/server";
 import { mainPool as pool, runAsRealWorkspace } from "./db";
+import { loadStaff } from "./trainer-owners";
+import { isAboutTrainer, trainerRouteFor } from "@/lib/iris/trainer-routing";
 import { notifyTicketEventNow } from "./notify";
 import { deliverPending } from "./outbox";
 import { sendWeeklyDigests } from "./weekly-digest";
@@ -267,6 +269,11 @@ type EscalationRow = {
   policy_l3_id: string | null;
   policy_next_id: string | null;
   policy_next_name: string | null;
+  description: string | null;
+  category: string | null;
+  studio_code: string | null;
+  collected_info: Record<string, unknown> | null;
+  assignee_ids: string[] | null;
 };
 
 /** What the ticket activity says, naming the tier the ticket actually went to. */
@@ -307,6 +314,7 @@ export async function applyEscalations({ dry = false }: { dry?: boolean } = {}):
     const candidates = (
       await client.query<EscalationRow>(
         `select t.id, t.title, t.status, t.escalation_level, t.sla_resolution_target, t.assignee_id,
+                t.description, t.category, t.studio_code, t.collected_info, t.assignee_ids,
                 (select max(el.escalated_at) from escalation_log el where el.ticket_id = t.id) as last_escalated_at,
                 m.id  as manager_id, m.name as manager_name,
                 h.id as dept_head_id,
@@ -333,6 +341,7 @@ export async function applyEscalations({ dry = false }: { dry?: boolean } = {}):
       )
     ).rows;
 
+    const staff = candidates.some((t) => isAboutTrainer({ category: t.category, collectedInfo: t.collected_info })) ? await loadStaff() : [];
     for (const t of candidates) {
       const decision = escalationDecision(
         {
@@ -355,9 +364,21 @@ export async function applyEscalations({ dry = false }: { dry?: boolean } = {}):
       // Ownership policy can name the level-1 escalation (e.g. facilities: Zahur → Saachi).
       // The routing rulebook's chain (collected_info._escalation_chain) names every level;
       // older tickets fall back to _escalation_l2/_l3, then manager / department head.
-      const targetId =
+      let targetId =
         t.policy_next_id ??
         (nextLevel === 1 ? (t.policy_l2_id ?? t.manager_id) : nextLevel === 2 ? (t.policy_l3_id ?? t.dept_head_id) : null);
+      // About a trainer: Anisha, then Mitali, and any other staff still on it come off. Safety,
+      // refund and payment tickets keep their own order, whose people are all admins.
+      let keepOwners = t.assignee_ids ?? [];
+      if (isAboutTrainer({ category: t.category, collectedInfo: t.collected_info })) {
+        const route = trainerRouteFor({ title: t.title, description: t.description, studioCode: t.studio_code, collectedInfo: t.collected_info }, staff);
+        if (!targetId || !route.allowed.includes(targetId) || !["safety_legal", "refunds", "accounts"].includes(String((t.collected_info?._routing as { rule?: string } | undefined)?.rule))) {
+          targetId = route.chain[t.escalation_level] ?? null;
+        }
+        keepOwners = keepOwners.filter((x) => route.allowed.includes(x));
+        t.policy_next_id = targetId;
+        t.policy_next_name = staff.find((e) => e.id === targetId)?.name ?? null;
+      }
       const targetRole = t.policy_next_id ? "policy" : nextLevel === 1 ? "manager" : nextLevel === 2 ? "department_head" : "admin";
       const reason = escalationReason(nextLevel, s.afterBreachHours);
 
@@ -371,7 +392,7 @@ export async function applyEscalations({ dry = false }: { dry?: boolean } = {}):
               set escalation_level = $2,
                   assignee_id = coalesce($3, assignee_id),
                   assignee_ids = case when $3::text is null then assignee_ids
-                                      else array_prepend($3::text, array_remove(coalesce(assignee_ids, '{}'), $3::text)) end,
+                                      else array_prepend($3::text, array_remove($5::text[], $3::text)) end,
                   status = case when status in ('open','in_progress','awaiting_response') then 'escalated' else status end,
                   updated_at = now()
             where id = $1 and escalation_level = $4
@@ -380,7 +401,7 @@ export async function applyEscalations({ dry = false }: { dry?: boolean } = {}):
               and sla_status = 'breached'
               and not ('info-only' = any(coalesce(tags, '{}')))
             returning id`,
-          [t.id, nextLevel, targetId, t.escalation_level],
+          [t.id, nextLevel, targetId, t.escalation_level, keepOwners],
         );
         claimedRow = (claimed.rowCount ?? 0) > 0;
         if (claimedRow) {

@@ -117,6 +117,7 @@ export async function POST(request: Request) {
           departmentCode: cand.department,
           tags: [],
           reporterEmployeeId: auth.session.employee_id ?? null,
+          trainerName: fields.trainerName ?? null,
           aiRouting,
           suggestedOwnerId: aiOwner,
         }),

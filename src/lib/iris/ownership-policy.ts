@@ -13,23 +13,10 @@
  * Pure: no I/O.
  */
 
-export const PEOPLE = {
-  saachi: "emp_saachi",
-  saachiJr: "emp_saachi_jr",
-  mitali: "emp_mitali",
-  jimmeey: "emp_jimmeey",
-  zahur: "emp_zahur",
-  prathap: "emp_prathap",
-  shifa: "emp_shifa",
-  mrigakshi: "emp_mrigakshi",
-  vivaran: "emp_vivaran",
-  pushyank: "emp_pushyank",
-  anisha: "emp_anisha",
-  akshay: "emp_akshay",
-  shipra: "emp_shipra",
-  shaina: "emp_shaina",
-  reyna: "emp_reyna",
-} as const;
+import { PEOPLE } from "./people";
+import { trainerRoute, trainerSubjects, type StaffMember } from "./trainer-routing";
+
+export { PEOPLE };
 const P = PEOPLE;
 
 const MUMBAI = new Set(["KH", "SHQ", "CTS", "PU"]);
@@ -57,6 +44,10 @@ export type PolicyInput = {
   reporterEmployeeId: string | null;
   /** Department the classifier/routing picked, if any. */
   departmentCode?: string | null;
+  /** The trainer the reporter named, when they were asked. */
+  trainerName?: string | null;
+  /** Staff list, so a trainer ticket finds that trainer's own reporting manager. */
+  staff?: readonly StaffMember[];
 };
 
 /** What the intake AI decided, from ROUTING_GUIDE. */
@@ -161,8 +152,8 @@ const RULES: RuleDef[] = [
     covers: "Anything about a specific trainer or instructor: assessments, feedback, complaints, compliments, lateness, personal hygiene, competence, cueing, conduct, form corrections.",
     team: (city) =>
       city === "Bengaluru"
-        ? { owner: P.pushyank, co: [P.anisha, P.mrigakshi, P.vivaran], esc: [P.anisha], who: "Pushyank (+ Anisha, Mrigakshi, Vivaran) → Anisha" }
-        : { owner: P.mrigakshi, co: [P.vivaran, P.anisha, P.pushyank], esc: [P.anisha], who: "Mrigakshi (+ Vivaran, Anisha, Pushyank) → Anisha" },
+        ? { owner: P.pushyank, esc: [P.anisha, P.mitali], who: "Pushyank → Anisha → Mitali" }
+        : { owner: P.mrigakshi, co: [P.vivaran], esc: [P.anisha, P.mitali], who: "the trainer's reporting manager (Mrigakshi / Vivaran) → Anisha → Mitali" },
     match: (i) =>
       i.category === "Trainer Feedback" ||
       has(/\b(trainers?|instructors?|coach(es)?|teacher)\b/i, i.subcategory, i.title),
@@ -249,11 +240,25 @@ export function decideOwnership(i: PolicyInput, _roundRobinIndex?: (team: string
     primary = keywordRule(i);
     if (primary === "facilities" && MEMBER_IMPACT.test(`${i.title} ${i.description}`)) also = ["member_sales"];
   }
+  // About a trainer: their managers own it, whichever team the AI or keywords suggested.
+  // Safety, refunds and payments stay with their owners, who are all admins.
+  const adminRun = primary === "safety_legal" || primary === "refunds" || primary === "accounts";
+  const memberSide = primary === "member_sales" || primary === "hosted_class";
+  if (i.category === "Trainer Feedback" || (memberSide && (also.includes("trainer") || keywordRule(i) === "trainer"))) {
+    if (!adminRun) primary = "trainer";
+  }
   if (!primary) return null;
+  if (primary === "trainer" || (adminRun && (i.category === "Trainer Feedback" || also.includes("trainer")))) also = [];
 
   const c = city(i);
   const rule = BY_ID.get(primary)!;
-  const team = rule.team(c, i.studioCode);
+  let team = rule.team(c, i.studioCode);
+  if (primary === "trainer") {
+    const staff = i.staff ?? [];
+    const route = trainerRoute({ subjects: trainerSubjects(i, staff), city: c, staff });
+    const name = (id: string) => (staff.find((e) => e.id === id)?.name ?? id.replace(/^emp_/, "")).replace(/^./, (x) => x.toUpperCase()).split(" ")[0];
+    team = { owner: route.owners[0], co: route.owners.slice(1), esc: route.chain, who: [route.owners.map(name).join(" + "), ...route.chain.map(name)].join(" → ") };
+  }
   also = [...new Set(also)].filter((r) => r !== primary);
 
   const owners = [team.owner, ...(team.co ?? [])];

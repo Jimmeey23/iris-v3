@@ -40,8 +40,8 @@ describe("decideOwnership - keyword fallback", () => {
 
   it("sends anything about a trainer to the training leads", () => {
     const d = decideOwnership({ ...base, category: "Trainer Feedback", title: "Trainer late to class", studioCode: "SHQ" });
-    expect(d).toMatchObject({ rule: "trainer", assigneeId: "emp_mrigakshi", escalationChain: ["emp_anisha"] });
-    expect(d?.ownerIds).toEqual(["emp_mrigakshi", "emp_vivaran", "emp_anisha", "emp_pushyank"]);
+    expect(d).toMatchObject({ rule: "trainer", assigneeId: "emp_mrigakshi", escalationChain: ["emp_anisha", "emp_mitali"] });
+    expect(d?.ownerIds).toEqual(["emp_mrigakshi", "emp_vivaran"]);
   });
 
   it("sends member experience and sales to the studio team lead", () => {

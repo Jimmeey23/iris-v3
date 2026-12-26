@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { asSystem, withUser } from "@/lib/server/db";
+import { TRAINING_LEADS } from "@/lib/iris/trainer-routing";
 import { dbError, requireSession } from "@/lib/server/auth";
 import { notifyTicketEvent } from "@/lib/server/notify";
 import { RateLimitError, enforceRateLimit, userKey } from "@/lib/server/rate-limit";
@@ -53,7 +54,7 @@ export async function GET() {
               and (t.category is distinct from 'Trainer Feedback' or $2)
             order by r.created_at asc
             limit 100`,
-          [session.employee_id, session.role === "admin"],
+          [session.employee_id, session.role === "admin" || TRAINING_LEADS.includes(session.employee_id ?? "")],
         )
       ).rows,
     );

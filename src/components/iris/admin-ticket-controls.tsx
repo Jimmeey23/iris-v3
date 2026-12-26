@@ -12,9 +12,10 @@ import {
 } from "lucide-react";
 import { ticketsApi } from "@/lib/iris/live-data";
 import type { Ticket } from "@/lib/iris/sample-tickets";
-import { DEPT_MAP, EMPLOYEE_MAP, PRIORITY_CONFIG, STUDIO_MAP, STUDIOS, type TicketStatus } from "@/lib/iris/types";
+import { DEPT_MAP, EMPLOYEES, EMPLOYEE_MAP, PRIORITY_CONFIG, STUDIO_MAP, STUDIOS, type TicketStatus } from "@/lib/iris/types";
 import { CATEGORY_MAP } from "@/lib/iris/iris-constants";
 import { planReroute } from "@/lib/iris/reroute";
+import { statedTrainer } from "@/lib/iris/trainer-routing";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -200,6 +201,7 @@ function EditDialog({ ticket, onClose, onSave }: { ticket: Ticket; onClose: () =
   const facts = (x: { title: string; description: string; category: string; subcategory?: string; studioCode?: string }) => ({
     title: x.title, description: x.description, category: x.category, subcategory: x.subcategory || null,
     studioCode: x.studioCode || null, studioCity: x.studioCode ? STUDIO_MAP[x.studioCode]?.city ?? null : null, departmentCode: ticket.departmentCode ?? null,
+    trainerName: statedTrainer(ticket.collectedInfo), staff: EMPLOYEES,
   });
   const plan = planReroute({
     before: facts(ticket),

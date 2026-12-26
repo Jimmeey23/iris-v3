@@ -19,6 +19,10 @@ Knowledge → Video tutorials (also available from the toolbar film icon) opens 
 
 The AI helpers live in `src/lib/server/ai-assist.ts`. If AI is switched off, over budget or failing, updates and search fall back to rules; photos are still attached but not read. Only trainer assessments from the Fillout and Zite forms are information-only; every other report, including hosted-class and trainer feedback, is a regular ticket with an owner and a deadline. Nothing is sent to members.
 
+**Tickets about a trainer** (`src/lib/iris/trainer-routing.ts`) go to that trainer's reporting manager, then Anisha, then Mitali. Any admin can also be given one. The server refuses anyone else on every path that sets an owner: filing, reassigning, recategorising, email intake and automatic escalation. The managers can only open these tickets once `db/migrations-trainer-managers-access.sql` has been applied; until then only admins can.
+
+**Members affected.** When a report says members are affected, a draft can still be made, but the ticket can't be raised until it says who (names or a rough number) and how badly the class was disrupted. P0 tickets are never held up.
+
 ## Stack
 
 | Layer      | Choice                                                                 |

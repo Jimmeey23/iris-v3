@@ -6,6 +6,8 @@
 // submits exactly what buildTicketPayload() returns, via ticketsApi.create().
 
 import { inferDepartment } from "./iris-constants";
+import { FIELDS, isVague } from "./intake-schema";
+import { membersImpacted } from "./intake-schema/member-detail";
 import { pinWhen } from "./when";
 import { formatFieldValue, isFieldFilled } from "./template-form";
 import { rosterText, sessionLabelOf } from "./roster-field";
@@ -85,6 +87,19 @@ export function resolveTemplateDepartment(
   return inferred && isKnownDepartment(inferred) ? inferred : "";
 }
 
+/** Once a form says members are affected, who and how badly become required questions on it. */
+export function withMemberDetail(fields: TemplateField[], values: FieldValues): TemplateField[] {
+  if (!fields.some((f) => f.id === "memberImpact") || !membersImpacted(values)) return fields;
+  const named = isFieldFilled({ id: "memberName", label: "", type: "text", required: false }, values.memberName);
+  const extra: TemplateField[] = [
+    { id: "affectedMembers", label: FIELDS.affectedMembers.label, type: "text", required: !named, helper: FIELDS.affectedMembers.placeholder },
+    { id: "disruption", label: FIELDS.disruption.label, type: "select", required: true, options: FIELDS.disruption.options ?? [] },
+  ];
+  const out = fields.filter((f) => !extra.some((x) => x.id === f.id));
+  out.splice(out.findIndex((f) => f.id === "memberImpact") + 1, 0, ...extra);
+  return out;
+}
+
 /** Labels of everything that still blocks submission, in form order. */
 export function missingRequired(ctx: TemplateTicketContext, draft: TemplateTicketDraft): string[] {
   const out: string[] = [];
@@ -92,7 +107,9 @@ export function missingRequired(ctx: TemplateTicketContext, draft: TemplateTicke
   if (draft.summary.trim().length < MIN_SUMMARY_LENGTH) out.push("Summary");
   if (!draft.studio) out.push("Studio");
   for (const f of ctx.fields) {
-    if (f.required && !isFieldFilled(f, draft.values[f.id])) out.push(f.label);
+    const v = draft.values[f.id];
+    const vague = f.id === "affectedMembers" && typeof v === "string" && isVague(v);
+    if (f.required && (vague || !isFieldFilled(f, v))) out.push(f.label);
   }
   return out;
 }

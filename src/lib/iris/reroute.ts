@@ -1,4 +1,5 @@
 import { decideOwnership, isRoutingRuleId, type PolicyDecision, type PolicyInput } from "./ownership-policy";
+import { isAboutTrainer, trainerRouteFor, type StaffMember } from "./trainer-routing";
 
 /**
  * Who should own a ticket after its category, sub-category or studio changed.
@@ -13,6 +14,9 @@ export type RerouteFacts = {
   studioCode: string | null;
   studioCity: string | null;
   departmentCode?: string | null;
+  /** The trainer it is about, and the staff list to find their managers in. */
+  trainerName?: string | null;
+  staff?: readonly StaffMember[];
 };
 
 export type RerouteTicket = {
@@ -36,6 +40,13 @@ export function planReroute(t: RerouteTicket): RerouteResult {
   const { before, after } = t;
   const recategorised = before.category !== after.category || (before.subcategory ?? "") !== (after.subcategory ?? "");
   if (!recategorised && (before.studioCode ?? "") === (after.studioCode ?? "")) return { change: false, reason: "same" };
+  // Now about a trainer: it never stays with someone who isn't one of their managers or an
+  // admin, whoever chose them.
+  const fresh = recategorised ? decideOwnership(input(after), undefined, null) : null;
+  if (fresh && t.assigneeId && isAboutTrainer({ category: after.category, collectedInfo: { _routing: { rule: fresh.rule } } })) {
+    const { allowed } = trainerRouteFor({ ...after, collectedInfo: after.trainerName ? { intake: { trainer: { name: after.trainerName } } } : null }, after.staff ?? []);
+    if (!allowed.includes(t.assigneeId)) return { change: true, decision: fresh };
+  }
   if (t.locked) return { change: false, reason: "locked" };
   // Re-check tickets belong to whoever reported the original problem.
   if ((t.tags ?? []).includes("recurrence-check")) return { change: false, reason: "recurrence" };

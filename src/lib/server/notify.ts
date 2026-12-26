@@ -1,4 +1,5 @@
 import "server-only";
+import { TRAINING_LEADS } from "@/lib/iris/trainer-routing";
 import { after } from "next/server";
 import type { PoolClient } from "pg";
 import { pool as requestPool, mainPool, runAsRealWorkspace } from "./db";
@@ -188,8 +189,10 @@ async function deliver(
     let recipients = (await resolveRecipients(client, event, t, actor, extra)).filter(
       (r) => r.employeeId !== actor?.employee_id || event === "escalated" || (event.startsWith("sla_") && !event.startsWith("sla_extension_")),
     );
-    // Trainer Feedback tickets are admin-only: never notify anyone else about them.
-    if (t.category === "Trainer Feedback") recipients = recipients.filter((r) => r.isAdmin);
+    // Trainer Feedback reaches admins and the trainer's managers who own it, nobody else.
+    if (t.category === "Trainer Feedback") {
+      recipients = recipients.filter((r) => r.isAdmin || (TRAINING_LEADS.includes(r.employeeId) && (t.assigneeIds ?? []).includes(r.employeeId)));
+    }
 
     const overrides = (settings["email.template_overrides"] ?? {}) as EmailTemplateOverridesMap;
     const senderName = typeof settings["notifications.sender_name"] === "string" ? settings["notifications.sender_name"] : undefined;

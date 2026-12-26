@@ -37,6 +37,7 @@ export async function POST(request: Request) {
         departmentCode: str(b.departmentCode, 10),
         tags: [],
         reporterEmployeeId: session.employee_id ?? null,
+        trainerName: str(b.trainerName, 120),
         aiRouting: str(b.routingRule, 40) ? { rule: b.routingRule, also: Array.isArray(b.routingAlso) ? b.routingAlso.filter((x: unknown) => typeof x === "string") : [] } : null,
       }),
     );

@@ -140,10 +140,11 @@ export function similarOpenTickets(s: Pick<IntakeState, "category" | "subcategor
 /** Files a draft. The key makes a retry return the first ticket instead of a second one. */
 export function fileReport(draft: AgentTicketDraft, opts: { source: "form_intake" | "ai_assistant"; key: string }) {
   // The structured answers travel with the ticket however it was approved.
-  const { extras: x, ...body } = draft;
+  const { extras: x, needs, details, ...body } = draft;
+  if (needs?.length) throw new Error(`Before this can be raised, add: ${needs.join(", ").toLowerCase()}`);
   const intake = x
     ? { details: x.details, when: x.when, reporter: x.reporter, kbArticle: x.kbArticle, member: x.member, area: x.area, classFormat: x.classFormat, trainer: x.trainer, session: x.session, related: x.related.map((r) => r.ticketId) }
-    : undefined;
+    : details && Object.keys(details).length ? { details } : undefined;
   return ticketsApi.create({
     ...body,
     source: opts.source,

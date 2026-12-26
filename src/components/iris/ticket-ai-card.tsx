@@ -60,7 +60,7 @@ export function TicketAiCard({
   if (!ai) {
     if (readOnly) return null;
     return (
-      <div className="iris-card p-3 flex items-center justify-between gap-3">
+      <div className="iris-card px-5 sm:px-6 py-3 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
           <Sparkles className="w-4 h-4 text-violet-500" />
           No AI summary yet.
@@ -74,7 +74,7 @@ export function TicketAiCard({
 
   const s = ai.suggestion;
   return (
-    <div className="iris-card p-4 sm:p-5 border-violet-500/25 bg-violet-500/[0.03]">
+    <div className="iris-card p-5 sm:px-6 border-violet-500/25 bg-violet-500/[0.03]">
       <div className="flex items-center justify-between gap-2 mb-2">
         <div className="flex items-center gap-2">
           <Sparkles className="w-4 h-4 text-violet-500" />

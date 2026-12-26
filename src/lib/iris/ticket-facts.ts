@@ -34,7 +34,7 @@ const KEYS: Record<FactGroup, string> = {
     "when occurred sinceWhen recurrence studio area session sessionTime classFormat eventName eventDate eventTime classLocation currentSlot lastSeen lastCleaned lastInspection lastPestControl",
   "The issue": "",
   Impact:
-    "memberImpact impact classesAffected membersComplained complaintWhat verbatim sentiment clientAsk requestedOutcome injury injuryDetail medicalHelp riskNow businessImpact operationalImpact affectedUsers membersRequesting severity",
+    "memberImpact disruption impact classesAffected membersComplained complaintWhat verbatim sentiment clientAsk requestedOutcome injury injuryDetail medicalHelp riskNow businessImpact operationalImpact affectedUsers membersRequesting severity",
   "Done so far":
     "frontDeskSteps actionsTaken workaround vendorContacted vendorName expectedResolution membersInformed compensationOffered managerInformed managementInformed raisedWithTrainer trainerResponse responseGiven followUpPromised coverArranged firstAid victimSupport cctvChecked police photoTaken screenshot",
   "Membership and payment":

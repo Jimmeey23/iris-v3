@@ -17,7 +17,7 @@ import { formatRelativeTime } from "@/lib/iris/utils";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { ArrowUpCircle, ArrowDownCircle, ChevronDown, ChevronUp, Flame, ShieldAlert, Timer, User } from "lucide-react";
+import { ArrowUpCircle, ArrowDownCircle, ChevronDown, ChevronUp, Timer } from "lucide-react";
 
 type Data = Awaited<ReturnType<typeof ticketsApi.escalation>>;
 
@@ -92,45 +92,46 @@ export function EscalationLadder({
 
   return (
     <div className="iris-card">
-      <div className="px-4 sm:px-5 pt-4 sm:pt-5 flex items-center gap-2">
-        <h2 className="text-[14px] font-semibold flex items-center gap-2"><ShieldAlert className="w-4 h-4 text-primary" />Escalation</h2>
-        <span className={cn("ml-auto text-[12px] font-semibold tabular-nums px-2 py-0.5 rounded-full", cur > 0 ? "bg-rose-500/10 text-rose-600" : "bg-emerald-500/10 text-emerald-600")}>
-          L{cur}
+      <div className="px-5 pt-5 flex items-center gap-2">
+        <h2 className="text-[14px] font-semibold ">Escalation</h2>
+        <span className={cn("ml-auto text-[12px] font-semibold tabular-nums px-2 py-0.5 rounded-full", cur > 0 ? "bg-rose-500/10 text-rose-600 dark:text-rose-400" : "bg-muted text-muted-foreground")}>
+          {cur > 0 ? `Level ${cur}` : "Not escalated"}
         </span>
       </div>
-      <div className="px-4 sm:px-5 pb-4 sm:pb-5 pt-3 space-y-3">
+      <div className="px-5 pb-5 pt-2.5 space-y-3">
         {/* Rungs */}
-        <div className="space-y-1">
+        <ol>
           {(data?.ladder ?? [
             { level: 0, role: "owner", name: null },
             { level: 1, role: "reporting manager", name: null },
             { level: 2, role: "department head", name: null },
             { level: 3, role: "admin", name: null },
-          ]).map((rung) => {
+          ]).map((rung, i, all) => {
             // A resolved/closed ticket keeps its level for the record, but nothing is "burning".
             const active = rung.level === cur && !ticketClosed;
             const passed = rung.level < cur;
             return (
-              <div
-                key={rung.level}
-                className={cn(
-                  "flex items-center gap-2 rounded-lg border px-2.5 py-2 text-[12px]",
-                  active ? "border-rose-500/50 bg-rose-500/5" : passed ? "border-border bg-muted/30 opacity-60" : "border-border bg-card",
-                )}
-              >
-                <span className={cn("w-5 text-center font-bold tabular-nums", active ? "text-rose-600" : "text-muted-foreground")}>
-                  L{rung.level}
+              <li key={rung.level} className="relative flex items-center gap-3 py-1.5 text-[13px]" aria-current={active ? "step" : undefined}>
+                {i < all.length - 1 && <span className={cn("absolute left-[11px] top-[calc(50%+12px)] h-[calc(100%-24px)] w-px", passed ? "bg-rose-500/50" : "bg-border")} aria-hidden />}
+                <span
+                  className={cn(
+                    "w-6 h-6 shrink-0 rounded-full flex items-center justify-center text-[11.5px] font-semibold tabular-nums",
+                    active ? (cur > 0 ? "bg-rose-500 text-white" : "bg-primary text-primary-foreground") : passed ? "bg-rose-500/12 text-rose-600 dark:text-rose-400" : "bg-muted text-muted-foreground",
+                  )}
+                  aria-hidden
+                >
+                  {rung.level}
                 </span>
-                <span className="capitalize text-muted-foreground">{rung.role}</span>
-                <span className="ml-auto flex items-center gap-1 font-medium truncate max-w-[45%]">
-                  {rung.name && <User className="w-3 h-3 text-muted-foreground shrink-0" />}
-                  {rung.name ?? (rung.level === 0 ? "Unassigned" : rung.role === "admin" ? "Any admin" : "Not set")}
+                <span className="min-w-0">
+                  <span className={cn("block leading-tight", active ? "font-semibold" : "font-medium text-foreground/85")}>
+                    {rung.name ?? (rung.level === 0 ? "Unassigned" : rung.role === "admin" ? "Any admin" : "Not set")}
+                  </span>
+                  <span className="block text-[11.5px] text-muted-foreground first-letter:uppercase">{active ? `${rung.role}, has it now` : rung.role}</span>
                 </span>
-                {active && <Flame className="w-3 h-3 text-rose-500 shrink-0" />}
-              </div>
+              </li>
             );
           })}
-        </div>
+        </ol>
 
         {/* Next automatic escalation */}
         {cd && breached && (

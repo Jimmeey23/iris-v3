@@ -15,7 +15,7 @@ import { useRoutePreview } from "@/components/iris/use-route-preview";
 import { uploadAttachments } from "@/lib/iris/attachments";
 import { roomsFor } from "@/lib/iris/aliases";
 import { buildRichDraft, toMemberSnapshot, WHEN_CHIPS } from "@/lib/iris/intake-details";
-import { essentialMissing, fieldsFor, isSpecial } from "@/lib/iris/intake-schema";
+import { essentialMissing, fieldsFor, isEssential, isSpecial } from "@/lib/iris/intake-schema";
 import { issueTypeFor } from "@/lib/iris/issue-types";
 import { api, ticketsApi } from "@/lib/iris/live-data";
 import { realMomenceId } from "@/lib/iris/momence-id";
@@ -236,7 +236,7 @@ function Field({ label, htmlFor, required, children, note }: { label: string; ht
   );
 }
 
-const NAME_KEYS = new Set(["reportedBy", "raisedByName", "affectedMembers"]);
+const NAME_KEYS = new Set(["reportedBy", "raisedByName", "affectedMembers", "disruption", "complaintWho"]);
 
 function Confirm({ s, patch, notice, files, onFiles, preview, filing, onFile, onAddTo, onBack }: {
   s: IntakeState; patch: (p: Partial<IntakeState>) => void; notice: string | null; files: File[]; onFiles: (f: File[]) => void;
@@ -247,7 +247,8 @@ function Confirm({ s, patch, notice, files, onFiles, preview, filing, onFile, on
   const asks = (key: string) => fields.some((f) => f.key === key);
   const missing = s.category ? essentialMissing(s) : [];
   const needs = (key: string) => missing.some((f) => f.key === key);
-  // Names are what the owner misses most, so they are asked in the open, not in the folded details.
+  // Names (and how badly members were affected) are what the owner misses most, so they are
+  // asked in the open, not in the folded details.
   const people = fields.filter((f) => NAME_KEYS.has(f.key));
   const extra = fields.filter((f) => !isSpecial(f.key) && !NAME_KEYS.has(f.key));
   const answered = extra.filter((f) => (s.details?.[f.key] ?? "").trim()).length;
@@ -362,9 +363,9 @@ function Confirm({ s, patch, notice, files, onFiles, preview, filing, onFile, on
       )}
 
       {people.length > 0 && (
-        <div className="divide-y divide-border/50 rounded-xl border border-border px-3.5 py-1" role="group" aria-label="Who raised it">
+        <div className="divide-y divide-border/50 rounded-xl border border-border px-3.5 py-1" role="group" aria-label="People involved">
           {people.map((f) => (
-            <DetailRow key={f.key} field={{ ...f, required: false }} value={s.details?.[f.key] ?? ""} onChange={(v) => patch({ details: { ...(s.details ?? {}), [f.key]: v } })} />
+            <DetailRow key={f.key} field={{ ...f, required: isEssential(f) || needs(f.key) }} value={s.details?.[f.key] ?? ""} onChange={(v) => patch({ details: { ...(s.details ?? {}), [f.key]: v } })} />
           ))}
         </div>
       )}
@@ -480,7 +481,7 @@ function FiledCard({ filed, onAnother }: { filed: Filed; onAnother: () => void }
         {filed.added
           ? "The owners have been told it happened again."
           : !filed.id
-            ? `${filed.owner ?? "The team"} has been told. Only admins can open this one.`
+            ? `${filed.owner ?? "The team"} has been told. It's private, so only the trainer's managers and admins can open it.`
             : `${filed.owner ?? "The team"} has been told. You'll be notified when it changes.`}
       </p>
       <div className="mt-4 flex gap-2">

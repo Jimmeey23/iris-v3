@@ -6,7 +6,9 @@ import type { IntakeRouting, IntakeState } from "@/lib/iris/store";
 
 type Preview = IntakeRouting & { priority: IntakeState["priority"] };
 
-const keyOf = (s: IntakeState) => [s.category, s.subcategory, s.studioCode, s.priority].join("|");
+/** A report about a trainer goes to that trainer's own manager. */
+const trainerOf = (s: IntakeState) => s.trainer?.name ?? s.trainerNameHint ?? null;
+const keyOf = (s: IntakeState) => [s.category, s.subcategory, s.studioCode, s.priority, trainerOf(s)].join("|");
 
 /**
  * Keeps the owner and deadline shown on a report in step with its type, studio and priority.
@@ -36,7 +38,7 @@ export function useRoutePreview(state: IntakeState | null, apply: (patch: Partia
           method: "POST",
           json: {
             title: s.title, description: s.text, category: s.category, subcategory: s.subcategory, studioCode: s.studioCode,
-            priority: s.priority, manualPriority: !s.prioritySuggested, departmentCode: s.department,
+            priority: s.priority, manualPriority: !s.prioritySuggested, departmentCode: s.department, trainerName: trainerOf(s),
             // The AI's reading of the issue still holds while its type is unchanged.
             ...(s.routing?.decidedBy === "ai" ? { routingRule: s.routing.ruleId, routingAlso: s.routing.alsoRuleIds } : {}),
           },

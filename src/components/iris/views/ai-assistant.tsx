@@ -226,8 +226,9 @@ export function AIAssistantView() {
     }).catch(() => null);
     if (ruled) {
       if (ruled.action === "create_draft" && pendingDraft?.ticketDraft) {
-        const t = await createAgentDraft(pendingDraft.id, pendingDraft.ticketDraft);
-        ruled.content = t ? `Created **${t.ticketId}**. You'll find it under Tickets.` : "I couldn't create the ticket - see the error above and try again.";
+        const needs = pendingDraft.ticketDraft.needs ?? [];
+        const t = needs.length ? null : await createAgentDraft(pendingDraft.id, pendingDraft.ticketDraft);
+        ruled.content = needs.length ? `The draft is ready, but I can't raise it yet. I still need: ${needs.join(", ").toLowerCase()}.` : t ? `Created **${t.ticketId}**. You'll find it under Tickets.` : "I couldn't create the ticket - see the error above and try again.";
       }
       addAIMessage({
         id: generateId("msg"),
@@ -260,7 +261,7 @@ export function AIAssistantView() {
       const draftIntake = draftIsLatest ? msgs.find((m) => m.id === pendingDraft.intakeMessageId)?.intake : undefined;
       if (draftIsLatest && draftIntake && !looksLikeQuestion(trimmed) && (await addDetailsToIntake(pendingDraft.intakeMessageId!, { ...draftIntake, done: false }, trimmed, "reopen"))) {
         useAppStore.getState().updateAIMessage(pendingDraft.id, { discarded: true, superseded: true });
-      } else if (draftIsLatest && !draftIntake && CORRECTION.test(trimmed) && !looksLikeQuestion(trimmed)) {
+      } else if (draftIsLatest && !draftIntake && (CORRECTION.test(trimmed) || pendingDraft.ticketDraft?.needs?.length) && !looksLikeQuestion(trimmed)) {
         // Drafted by the AI agent: it still has the conversation, so it redrafts.
         await runAgent(trimmed);
         logTurn("ai", null);

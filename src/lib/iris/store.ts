@@ -187,6 +187,10 @@ export interface AgentTicketDraft {
   manualRouting?: boolean;
   /** True when the user chose the priority; routing rules then leave it alone. */
   manualPriority?: boolean;
+  /** Answers still missing. The draft can be read, but not raised until this is empty. */
+  needs?: string[];
+  /** Impact answers on an AI draft (intake drafts carry theirs in extras). */
+  details?: Record<string, string>;
   /** Presentation-only details for the review card (owner, SLA, steps, member profile...). */
   extras?: import("./intake-details").DraftExtras;
 }

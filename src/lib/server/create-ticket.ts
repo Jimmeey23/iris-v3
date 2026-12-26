@@ -6,11 +6,14 @@ import { slaTargetsFor } from "./sla-targets";
 import { evaluateRoutingRules, selectBestAssignee, type AssignableEmployee, type RoutingRuleRow } from "@/lib/iris/routing-engine";
 import { decideOwnership, policyCollectedInfo, type AiRouting, type PolicyDecision } from "@/lib/iris/ownership-policy";
 import { planReroute, type RerouteResult } from "@/lib/iris/reroute";
+import { isAboutTrainer, statedTrainer, trainerRouteFor } from "@/lib/iris/trainer-routing";
+import { readStaff } from "./trainer-owners";
 
 /**
  * The one way a new ticket is routed and filed. The app, the assistant and email intake all
  * come through here, so department, owner, escalation chain and SLA cannot
- * differ by how a ticket arrived.
+ * differ by how a ticket arrived. A ticket about a trainer only ever goes to that trainer's
+ * managers or an admin (lib/iris/trainer-routing.ts).
  *
  * Every function expects `search_path` to include `iris`.
  */
@@ -46,6 +49,8 @@ export type NewTicket = {
   departmentCodes?: string[];
   /** The rulebook entry the AI picked; keywords decide when it is missing. */
   aiRouting?: AiRouting | null;
+  /** The trainer it is about, when known before the answers are saved (previews). */
+  trainerName?: string | null;
   /** Used only when no rule names an owner, and only inside the ticket's department. */
   suggestedOwnerId?: string | null;
 
@@ -127,6 +132,9 @@ async function ownerInDepartment(
   return head ? { id: head, source: "head" } : null;
 }
 
+/** The named trainer in the shape statedTrainer() reads. */
+const trainerFacts = (name: string | null) => (name ? { intake: { trainer: { name } } } : null);
+
 /** Department, priority, owners and escalation chain for a new ticket. Writes nothing. */
 export async function routeTicket(c: PoolClient, t: NewTicket, given?: RoutingSettings): Promise<RoutedTicket> {
   const settings = given ?? (await routingSettings(c));
@@ -163,19 +171,37 @@ export async function routeTicket(c: PoolClient, t: NewTicket, given?: RoutingSe
   const info: Record<string, unknown> = {};
   let ownerSource: OwnerSource | null = null;
   let policy: PolicyDecision | null = null;
-  if (t.manualRouting) {
-    assigneeId ??= assigneeIds[0] ?? null;
-    info._routing = { decided_by: "manual", department: departmentCode, owner: assigneeId };
-    if (departmentCode) departmentCodes = [...new Set([departmentCode, ...departmentCodes])];
-  } else if (!t.overrideOwners) {
-    policy = decideOwnership(
-      {
-        category: t.category, subcategory: t.subcategory, title: t.title, description: t.description,
-        studioCode: t.studioCode, studioCity: city, reporterEmployeeId: t.reporterEmployeeId, departmentCode,
-      },
-      undefined,
-      t.aiRouting,
+  const staff = await withFullAccess(c, () => readStaff(c));
+  const trainerName = t.trainerName ?? statedTrainer(t.collectedInfo);
+  const ruled = decideOwnership(
+    {
+      category: t.category, subcategory: t.subcategory, title: t.title, description: t.description,
+      studioCode: t.studioCode, studioCity: city, reporterEmployeeId: t.reporterEmployeeId, departmentCode, trainerName, staff,
+    },
+    undefined,
+    t.aiRouting,
+  );
+  // About a trainer: a hand-picked owner stands only if it is one of their managers or an
+  // admin. Anyone else (the trainer, another trainer, other staff) falls back to the rulebook.
+  let handPicked = Boolean(t.manualRouting || t.overrideOwners);
+  const aboutTrainer = isAboutTrainer({ category: t.category, collectedInfo: { _routing: { rule: ruled?.rule } } });
+  if (aboutTrainer && handPicked) {
+    const { allowed } = trainerRouteFor(
+      { title: t.title, description: t.description, studioCode: t.studioCode, studioCity: city, collectedInfo: trainerFacts(trainerName) },
+      staff,
     );
+    if (assigneeId && !allowed.includes(assigneeId)) assigneeId = null;
+    assigneeIds = assigneeIds.filter((id) => allowed.includes(id));
+    assigneeId ??= assigneeIds[0] ?? null;
+    handPicked = Boolean(assigneeId);
+  }
+  if (handPicked && t.manualRouting) {
+    assigneeId ??= assigneeIds[0] ?? null;
+    if (aboutTrainer && ruled) Object.assign(info, policyCollectedInfo(ruled));
+    info._routing = { ...(aboutTrainer ? { rule: ruled?.rule } : {}), decided_by: "manual", department: departmentCode, owner: assigneeId };
+    if (departmentCode) departmentCodes = [...new Set([departmentCode, ...departmentCodes])];
+  } else if (!handPicked) {
+    policy = ruled;
     if (policy) {
       ownerSource = "policy";
       assigneeId = policy.assigneeId;
@@ -284,10 +310,10 @@ export async function withFullAccess<T>(c: PoolClient, fn: () => Promise<T>): Pr
 
 type RoutingRow = {
   category: string; subcategory: string | null; studio_code: string | null; title: string; description: string | null;
-  department_code: string | null; assignee_id: string | null; escalation_level: number; status: string;
+  department_code: string | null; assignee_id: string | null; assignee_ids: string[] | null; escalation_level: number; status: string;
   tags: string[] | null; collected_info: Record<string, any> | null; metadata: Record<string, any> | null;
 };
-const ROUTING_COLUMNS = "category, subcategory, studio_code, title, description, department_code, assignee_id, escalation_level, status, tags, collected_info, metadata";
+const ROUTING_COLUMNS = "category, subcategory, studio_code, title, description, department_code, assignee_id, assignee_ids, escalation_level, status, tags, collected_info, metadata";
 
 /** Read before an edit and hand to rerouteTicket after it. */
 export async function routingFacts(c: PoolClient, id: string): Promise<RoutingRow | null> {
@@ -300,15 +326,62 @@ export async function routingFacts(c: PoolClient, id: string): Promise<RoutingRo
  * re-check tickets and locked imports alone. Escalation starts again at the new first owner.
  */
 export function rerouteTicket(c: PoolClient, id: string, before: RoutingRow): Promise<RerouteResult> {
-  return withFullAccess(c, () => reroute(c, id, before));
+  return withFullAccess(c, async () => {
+    const result = await reroute(c, id, before);
+    await keepToTrainerManagers(c, id, before);
+    return result;
+  });
+}
+
+/**
+ * A ticket that has just become about a trainer, or moved studio, keeps only owners who may
+ * have it (that trainer's managers and admins), even when they were picked by hand. One that
+ * is no longer about a trainer loses the rule that limited it.
+ */
+export function holdToTrainerManagers(c: PoolClient, id: string, before: RoutingRow): Promise<void> {
+  return withFullAccess(c, () => keepToTrainerManagers(c, id, before));
+}
+
+async function keepToTrainerManagers(c: PoolClient, id: string, before: RoutingRow): Promise<void> {
+  const now = await routingFacts(c, id);
+  if (!now) return;
+  const recategorised = now.category !== before.category || (now.subcategory ?? "") !== (before.subcategory ?? "");
+  if (!recategorised && now.studio_code === before.studio_code) return;
+  if (!isAboutTrainer({ category: now.category, collectedInfo: now.collected_info })) return;
+  const staff = await readStaff(c);
+  const city = await studioCity(c, now.studio_code);
+  const policy = decideOwnership({
+    category: now.category, subcategory: now.subcategory, title: now.title, description: now.description ?? "",
+    studioCode: now.studio_code, studioCity: city, reporterEmployeeId: null, departmentCode: now.department_code,
+    trainerName: statedTrainer(now.collected_info), staff,
+  });
+  if (recategorised && !isAboutTrainer({ category: now.category, collectedInfo: { _routing: { rule: policy?.rule } } })) {
+    await c.query("update tickets set collected_info = collected_info #- '{_routing,rule}' where id = $1", [id]);
+    return;
+  }
+  const route = trainerRouteFor({ title: now.title, description: now.description, studioCode: now.studio_code, studioCity: city, collectedInfo: now.collected_info }, staff);
+  const had = [...new Set([now.assignee_id, ...(now.assignee_ids ?? [])].filter((x): x is string => Boolean(x)))];
+  const kept = had.filter((x) => route.allowed.includes(x));
+  if (kept.length && kept.length === had.length) return;
+  const owners = kept.length ? kept : route.owners;
+  await c.query(
+    `update tickets set assignee_id = $2, assignee_ids = $3, collected_info = coalesce(collected_info, '{}'::jsonb) || $4::jsonb where id = $1`,
+    [id, owners[0], owners, JSON.stringify(policy ? policyCollectedInfo(policy) : {})],
+  );
+  await c.query(
+    `insert into ticket_activities (ticket_id, activity_type, description, actor_name) values ($1, 'reassigned', $2, 'IRIS')`,
+    [id, "This is about a trainer, so it is now only with their managers"],
+  );
 }
 
 async function reroute(c: PoolClient, id: string, before: RoutingRow): Promise<RerouteResult> {
   const now = await routingFacts(c, id);
   if (!now || ["resolved", "closed"].includes(now.status)) return { change: false, reason: "same" };
+  const staff = await readStaff(c);
   const facts = async (r: RoutingRow) => ({
     category: r.category, subcategory: r.subcategory, title: r.title, description: r.description ?? "",
     studioCode: r.studio_code, studioCity: await studioCity(c, r.studio_code), departmentCode: r.department_code,
+    trainerName: statedTrainer(r.collected_info), staff,
   });
   const plan = planReroute({
     before: await facts(before),
@@ -350,12 +423,14 @@ export async function ownerForDepartment(c: PoolClient, id: string, departmentCo
 async function handToDepartment(c: PoolClient, id: string, departmentCode: string): Promise<void> {
   const t = (
     await c.query(
-      `select t.status, t.studio_code, t.metadata, e.department_code as owner_department
+      `select t.status, t.studio_code, t.metadata, t.category, t.collected_info, e.department_code as owner_department
          from tickets t left join employees e on e.id = t.assignee_id where t.id = $1`,
       [id],
     )
   ).rows[0];
   if (!t || ["resolved", "closed"].includes(t.status) || t.metadata?.lock_assignment || t.owner_department === departmentCode) return;
+  // About a trainer: the department may change, but it stays with that trainer's managers.
+  if (isAboutTrainer({ category: t.category, collectedInfo: t.collected_info })) return;
   const settings = await routingSettings(c);
   const owner = (await ownerInDepartment(c, { departmentCode, studioCode: t.studio_code }, settings.flags))?.id;
   if (!owner) return;

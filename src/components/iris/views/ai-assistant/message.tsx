@@ -424,6 +424,7 @@ function AgentDraftCard({ messageId, draft, created, discarded, superseded, inta
   const x = draft.extras;
   const assignee = draft.assigneeId ? EMPLOYEE_MAP[draft.assigneeId] : undefined;
   const ownerName = x?.owner?.name ?? assignee?.name;
+  const needs = created || discarded ? [] : draft.needs ?? [];
 
   const create = async () => {
     setCreating(true);
@@ -488,7 +489,7 @@ function AgentDraftCard({ messageId, draft, created, discarded, superseded, inta
     <div className={cn(discarded && "opacity-60")}>
       <div className="px-4 py-3 bg-gradient-to-r from-violet-600 to-indigo-600 text-white flex items-center gap-2">
         <TicketIcon className="w-4 h-4" />
-        <div className="text-[12px] font-semibold">{superseded ? "Draft reopened for changes" : discarded ? "Draft discarded" : created ? "Ticket created" : "Ticket draft - review before approving"}</div>
+        <div className="text-[12px] font-semibold">{superseded ? "Draft reopened for changes" : discarded ? "Draft discarded" : created ? "Ticket created" : needs.length ? "Ticket draft, not ready to raise yet" : "Ticket draft - review before approving"}</div>
         {p && <span className="ml-auto text-[10px] font-semibold bg-white/15 px-1.5 py-0.5 rounded">{p.label}</span>}
       </div>
       <div className="p-4 space-y-3">
@@ -496,6 +497,14 @@ function AgentDraftCard({ messageId, draft, created, discarded, superseded, inta
           <div className="text-[14px] font-semibold leading-snug">{draft.title}</div>
           <div className="text-[12px] text-muted-foreground mt-1 whitespace-pre-line">{summary}</div>
         </div>
+
+        {needs.length > 0 && (
+          <div role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-[12px] text-amber-900 dark:text-amber-100">
+            <p className="font-semibold">Needed before this can be raised</p>
+            <ul className="mt-1 list-disc pl-4 space-y-0.5">{needs.map((n) => <li key={n} className="first-letter:uppercase">{n}</li>)}</ul>
+            {!intakeMessageId && <p className="mt-1.5">Type the answers below and IRIS updates the draft.</p>}
+          </div>
+        )}
 
         <DuplicatePrompt matches={matches} onJoin={join} onDismiss={() => setDiffers(true)} />
 
@@ -581,11 +590,11 @@ function AgentDraftCard({ messageId, draft, created, discarded, superseded, inta
                 <X className="w-3.5 h-3.5 mr-1" />Discard draft
               </Button>
               {intakeMessageId && (
-                <Button size="sm" variant="outline" className="h-8 text-[12px]" onClick={edit} disabled={creating}>
-                  <Edit2 className="w-3.5 h-3.5 mr-1" />Edit
+                <Button size="sm" variant={needs.length ? "default" : "outline"} className="h-8 text-[12px]" onClick={edit} disabled={creating}>
+                  <Edit2 className="w-3.5 h-3.5 mr-1" />{needs.length ? "Fill in what's missing" : "Edit"}
                 </Button>
               )}
-              <Button size="sm" className="h-8 text-[12px]" onClick={create} disabled={creating}>
+              <Button size="sm" variant={needs.length ? "outline" : "default"} className="h-8 text-[12px]" onClick={create} disabled={creating || needs.length > 0}>
                 {creating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <><CheckCircle2 className="w-3.5 h-3.5 mr-1.5" />Approve &amp; create</>}
               </Button>
             </>

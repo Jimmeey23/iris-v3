@@ -57,6 +57,7 @@ import {
   completion,
   defaultTicketTitle,
   missingRequired,
+  withMemberDetail,
   resolveTemplateDepartment,
   type FieldValue,
   type FieldValues,
@@ -103,9 +104,10 @@ function BuilderForm({ template, onBack, onShowDetails, onAnother }: TemplateTic
   const openKnowledgeArticle = useAppStore((s) => s.openKnowledgeArticle);
 
   const form = React.useMemo(() => resolveTemplateForm(template), [template]);
+  const [values, setValues] = React.useState<FieldValues>(() => initialFieldValues(form.fields));
   const ctx = React.useMemo<TemplateTicketContext>(
-    () => ({ template, category: form.category, subcategory: form.subcategory, fields: form.fields }),
-    [template, form],
+    () => ({ template, category: form.category, subcategory: form.subcategory, fields: withMemberDetail(form.fields, values) }),
+    [template, form, values],
   );
 
   const restrictedStudios = Boolean(form.studioOptions?.length);
@@ -116,7 +118,6 @@ function BuilderForm({ template, onBack, onShowDetails, onAnother }: TemplateTic
     return restrictedStudios ? names : [...names, NOT_STUDIO_SPECIFIC];
   }, [form.studioOptions, restrictedStudios]);
 
-  const [values, setValues] = React.useState<FieldValues>(() => initialFieldValues(form.fields));
   const [titleOverride, setTitleOverride] = React.useState<string | null>(null);
   const [summary, setSummary] = React.useState("");
   const [studio, setStudio] = React.useState(() =>
@@ -498,7 +499,7 @@ function BuilderForm({ template, onBack, onShowDetails, onAnother }: TemplateTic
         >
           {form.fields.length > 0 && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {form.fields.map((f) => (
+              {ctx.fields.map((f) => (
                 <div key={f.id} className={cn(wideField(f) && "md:col-span-2")}>
                   <TemplateFieldControl
                     field={f}
