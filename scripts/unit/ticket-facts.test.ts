@@ -6,12 +6,12 @@ import { missingFields } from "@/lib/iris/intake-schema";
 const speaker = {
   title: "Speaker fault reported by instructor",
   description:
-    "Facing issue with speaker, raised by Instructor.\n\nDetails captured\nDevice: Speakers\nAudio problem: Battery / charging\nClasses affected: Don't know\nAffecting member experience?: Yes, slightly\nTemporary workaround: Still in use and Instructor Siya got her own speaker for the class\n\nContext\nWhen: Earlier this week\nStudio: Test Studio · Main Floor",
+    "Facing issue with speaker, raised by Instructor.\n\nDetails captured\nDevice: Speakers\nAudio problem: Battery / charging\nClasses affected: Don't know\nAffecting member experience?: Yes, slightly\nTemporary workaround: Still in use and Instructor Meera got her own speaker for the class\n\nContext\nWhen: Earlier this week\nStudio: Test Studio · Main Floor",
   collectedInfo: {
-    _ai: { summary: "x", facts: [{ label: "Fault", value: "Battery / charging" }, { label: "Informed", value: "Shifa" }] },
+    _ai: { summary: "x", facts: [{ label: "Fault", value: "Battery / charging" }, { label: "Informed", value: "Vikram" }] },
     intake: {
       when: "Earlier this week",
-      details: { audioDevice: "Speakers", audioIssue: "Battery / charging", classesAffected: "Don't know", memberImpact: "Yes, slightly", workaround: "Still in use and Instructor Siya got her own speaker for the class", expectedResolution: "2026-12-31" },
+      details: { audioDevice: "Speakers", audioIssue: "Battery / charging", classesAffected: "Don't know", memberImpact: "Yes, slightly", workaround: "Still in use and Instructor Meera got her own speaker for the class", expectedResolution: "2026-12-31" },
     },
     agentDraft: true,
   },
@@ -22,10 +22,10 @@ describe("ticket facts", () => {
   test("shows nested intake answers once each, and pulls the instructor's name out of the text", () => {
     const f = ticketFacts(speaker);
     const r = rows(f);
-    expect(r["Instructor mentioned"]).toBe("Siya");
+    expect(r["Instructor mentioned"]).toBe("Meera");
     expect(r["Audio problem"]).toBe("Battery / charging");
     expect(r["Expected resolution date"]).toBe("31 Dec 2026");
-    expect(r.Informed).toBe("Shifa");
+    expect(r.Informed).toBe("Vikram");
     expect(r.Fault).toBeUndefined();
     const labels = f.groups.flatMap((g) => g.rows.map((x) => x.label));
     expect(new Set(labels).size).toBe(labels.length);

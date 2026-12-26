@@ -165,7 +165,7 @@ export function ticketFacts(
   const ai = info._ai as { facts?: Array<{ label: string; value: string }> } | undefined;
   for (const f of ai?.facts ?? []) add(f.label, f.value, undefined, true);
 
-  // Names that sit inside a sentence ("Instructor Siya got her own speaker") become a fact.
+  // Names that sit inside a sentence ("Instructor Meera got her own speaker") become a fact.
   const everything = [t.title, ...said, ...[...byGroup.values()].flat().map((r) => r.value)].join("\n");
   if (!labels.has("trainer")) {
     const names = [...new Set([...everything.matchAll(ROLE_THEN_NAME)].map((m) => m[1]).filter((n) => !NOT_A_NAME.test(n)))];
