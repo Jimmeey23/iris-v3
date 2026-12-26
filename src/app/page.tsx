@@ -3,7 +3,6 @@
 import * as React from "react";
 import { AppShell } from "@/components/iris/app-shell";
 import { IntroAnimation } from "@/components/iris/intro-animation";
-import { SantaFlight } from "@/components/iris/santa-flight";
 import { TodayView } from "@/components/iris/views/today";
 import { OverviewView } from "@/components/iris/views/overview";
 import { AIAssistantView } from "@/components/iris/views/ai-assistant";
@@ -45,7 +44,6 @@ export default function Home() {
   return (
     <TooltipProvider delayDuration={200}>
       <IntroAnimation />
-      <SantaFlight />
       <AuthGate>
       <AppShell>
         {currentView === "today" && <TodayView />}

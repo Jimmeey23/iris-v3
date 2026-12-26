@@ -2,21 +2,6 @@
 
 import * as React from "react";
 
-/** Christmas cap. Hidden unless the festive theme is on (app/festive.css). */
-function LogoCap() {
-  return (
-    <g className="iris-logo-cap" transform="translate(30 -10.5) rotate(-15) scale(-.88 .88)" aria-hidden="true">
-      <path d="M2 25C3 9 13-6 28-7C40-7 47 1 50 13C45 8 40 8 37 11C40 16 41 20 41 25Z" fill="#d3202f"/>
-      <path d="M28-7C40-7 47 1 50 13C45 8 40 8 37 11C35 5 32 0 28-7Z" fill="#a51424"/>
-      <path d="M9 20C11 9 17 1 25-2" stroke="#ff7a80" strokeWidth="2.4" strokeLinecap="round" opacity=".7"/>
-      <rect x="-3" y="20" width="49" height="12" rx="6" fill="#fff" stroke="#b9cad9" strokeWidth="1"/>
-      <path d="M1 29.5H42" stroke="#cddbe8" strokeWidth="2.4" strokeLinecap="round"/>
-      <circle cx="51" cy="17" r="6.5" fill="#fff" stroke="#b9cad9" strokeWidth="1.2"/>
-      <path d="M47 21A6.5 6.5 0 0 0 56 20" stroke="#cddbe8" strokeWidth="2" strokeLinecap="round"/>
-    </g>
-  );
-}
-
 /** A geometric iris: four overlapping apertures around a point of clarity. */
 export function IrisLogo({ size = 32, className }: { size?: number; className?: string }) {
   const id = React.useId().replace(/:/g, "");
@@ -36,7 +21,8 @@ export function IrisLogo({ size = 32, className }: { size?: number; className?: 
         <path d="M11 32C17.2 25.4 24.2 23.7 32 32C24.2 40.3 17.2 38.6 11 32Z" fill="white" fillOpacity=".58"/>
       </g>
       <circle className="iris-logo-core" cx="32" cy="32" r="3.2" fill="white" style={{ transformOrigin: "32px 32px" }}/>
-      <LogoCap />
+      {/* Christmas cap: hidden unless the festive theme is on (app/festive.css) */}
+      <image className="iris-logo-cap" href="/festive/cap.webp" x="-17" y="-15" width="58" height="41.4" transform="rotate(-13 12 6)" aria-hidden="true" />
     </svg>
   );
 }

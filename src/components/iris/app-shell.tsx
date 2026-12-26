@@ -333,7 +333,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             aria-label="New issue"
             onClick={() => setCurrentView("ai_assistant")}
             className={cn(
-              "iris-new-issue w-full flex items-center justify-center gap-1.5 rounded-lg bg-primary text-primary-foreground text-[12px] font-medium px-3 py-2 transition-opacity hover:opacity-90",
+              "w-full flex items-center justify-center gap-1.5 rounded-lg bg-primary text-primary-foreground text-[12px] font-medium px-3 py-2 transition-opacity hover:opacity-90",
               sidebarCollapsed && "px-0"
             )}
           >
