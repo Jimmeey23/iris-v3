@@ -1,5 +1,5 @@
 import { FIELDS, UNKNOWN, isSpecial, type FieldDef } from "./fields";
-import { isVague, membersImpacted, severalMembers } from "./member-detail";
+import { DISRUPTION, MEMBERS_AFFECTED, isVague, memberDetailGaps, membersImpacted, severalMembers } from "./member-detail";
 import { specFor } from "./specs";
 
 export { FIELDS, UNKNOWN, isSpecial, SPECIAL_KEYS } from "./fields";
@@ -67,6 +67,7 @@ function withMemberDetail(spec: string[]): string[] {
     push(raw);
     if (bare(raw) === "impact" || bare(raw) === "memberImpact") push("affectedMembers");
     if (bare(raw) === "memberImpact") push("disruption");
+    if (bare(raw) === "membersComplained") push("complaintWho");
   }
   return out;
 }
@@ -78,7 +79,7 @@ export function fieldsFor(s: SchemaState): SpecField[] {
   // Only answers this report still asks for count, not ones left over from another category.
   const d = { memberImpact: asks("memberImpact") ? answerOf(s, "memberImpact") : "", impact: asks("impact") ? answerOf(s, "impact") : "" };
   const oneClient = d.impact === "One client";
-  const needMembers = membersImpacted(d) || severalMembers(d) || (oneClient && !asks("member"));
+  const needMembers = membersImpacted(d) || severalMembers(d) || (oneClient && (!asks("member") || (!s.member && Boolean(answerOf(s, "member")))));
   return spec
     .map((raw) => {
       const key = bare(raw);
@@ -103,6 +104,25 @@ const answered = (s: SchemaState, f: SpecField) => {
 export function missingFields(s: SchemaState): SpecField[] {
   if (!s.category) return [];
   return fieldsFor(s).filter((f) => f.required && !answered(s, f));
+}
+
+/**
+ * The few answers a report cannot be filed without. Everything else the spec asks for helps
+ * the owner but never blocks filing: gaps are listed on the ticket as "Still unknown".
+ * Once members are affected, who and how badly are essential too (the server refuses without).
+ */
+const ESSENTIAL_KEYS = new Set<string>(["studio", "when", "member", "trainer"]);
+export const isEssential = (f: SpecField) => f.required && (ESSENTIAL_KEYS.has(f.key) || Boolean(f.mustKnow));
+const GAP_KEYS: Record<string, string> = { [MEMBERS_AFFECTED]: "affectedMembers", [DISRUPTION]: "disruption", "Who complained": "complaintWho" };
+export function essentialMissing(s: SchemaState): SpecField[] {
+  const out = missingFields(s).filter(isEssential);
+  const fields = s.category ? fieldsFor(s) : [];
+  const d = Object.fromEntries(fields.map((f) => [f.key, answerOf(s, f.key)]));
+  for (const gap of memberDetailGaps(d, Boolean(s.member))) {
+    const f = fields.find((x) => x.key === GAP_KEYS[gap]);
+    if (f && !out.some((x) => x.key === f.key)) out.push({ ...f, required: true });
+  }
+  return out;
 }
 
 export function progress(s: SchemaState) {

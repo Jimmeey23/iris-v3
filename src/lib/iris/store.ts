@@ -7,6 +7,8 @@ import { ConversationState, createInitialState } from "./conversation-engine";
 export type ViewName =
   | "today"
   | "overview"
+  | "report"
+  | "feedback"
   | "ai_assistant"
   | "all_tickets"
   | "my_tickets"
@@ -66,6 +68,10 @@ interface AppState {
   conversationState: ConversationState;
   setConversationState: (state: ConversationState | Partial<ConversationState>) => void;
   resetConversation: () => void;
+  /** Text to start a report with (from the assistant or a member's page). */
+  reportDraft: { text: string; member?: { id: string; name: string } } | null;
+  /** Open the Report screen, optionally with something already filled in. */
+  startReport: (draft?: { text: string; member?: { id: string; name: string } } | null) => void;
   /** Files waiting to be attached to the next ticket created from the chat. */
   pendingFiles: File[];
   setPendingFiles: (files: File[]) => void;
@@ -200,7 +206,7 @@ export interface IntakeRouting {
   departmentCode: string | null;
   departmentName: string | null;
   owner: { id: string; name: string; source: "policy" | "ai" | "workload" | "head" } | null;
-  sla: { priority: "P0" | "P1" | "P2" | "P3"; responseMins: number; resolutionMins: number; slaResponseTarget: string; slaResolutionTarget: string } | null;
+  sla: { priority: "P0" | "P1" | "P2" | "P3"; slaResponseTarget: string; slaResolutionTarget: string } | null;
   routedByRule: string | null;
   ownershipRule: string | null;
   /** Routing rulebook pick (lib/iris/ownership-policy.ts) and secondary teams. */
@@ -367,6 +373,11 @@ export const useAppStore = create<AppState>()(
       addAIMessage: (msg) => set((s) => ({ aiMessages: [...s.aiMessages, msg] })),
       updateAIMessage: (id, patch) => set((s) => ({ aiMessages: s.aiMessages.map((m) => (m.id === id ? { ...m, ...patch } : m)) })),
       clearAIChat: () => set({ pendingFiles: [], aiMessages: [], aiTranscript: [], conversationState: createInitialState() }),
+      reportDraft: null,
+      startReport: (draft) => {
+        useAppStore.getState().setCurrentView("report");
+        set({ reportDraft: draft ?? null });
+      },
       pendingFiles: [],
       setPendingFiles: (files) => set({ pendingFiles: files }),
       restoreChat: (messages, transcript) => set({ aiMessages: messages, aiTranscript: transcript as never }),

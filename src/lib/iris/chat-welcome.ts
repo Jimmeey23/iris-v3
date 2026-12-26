@@ -1,3 +1,4 @@
+import { isPastSla } from "./ticket-rules";
 import { ALL_TICKETS, isOwner } from "./sample-tickets";
 import { STUDIO_MAP } from "./types";
 import { matchArea, matchFormat, matchStudio, matchTrainer, matchWhen } from "./aliases";
@@ -76,7 +77,7 @@ export function buildWelcome(user: CurrentUser): { content: string; buttons: AIB
   const studioName = studio ? (STUDIO_MAP[studio]?.name ?? studio).split(",")[0] : null;
 
   const open = ALL_TICKETS.filter((t) => isOpen(t) && (!studio || t.studioCode === studio));
-  const breached = open.filter((t) => t.slaStatus === "breached").length;
+  const breached = open.filter((t) => isPastSla(t)).length;
   const urgent = open.filter((t) => t.priority === "P0" || t.priority === "P1").length;
   const mine = ALL_TICKETS.filter((t) => isOpen(t) && isOwner(t, user.id)).length;
 

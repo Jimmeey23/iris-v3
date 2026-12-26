@@ -10,6 +10,7 @@ import { accountableOwner, isPastDue, latePlan, makeLatePlan, overseersOf, owner
 import { raisedNote, syncOverseers } from "@/lib/server/oversight";
 import { cleanNextStep, isDone, storedNextStep } from "@/lib/iris/next-step";
 import { INFO_ONLY_TAG, SYSTEM_TAGS, isFormAssessment, releaseInfoOnly } from "@/lib/server/info-only";
+import { holdToTrainerManagers, ownerForDepartment, rerouteTicket, routingFacts, withFullAccess } from "@/lib/server/create-ticket";
 import { slaTargetsFor } from "@/lib/server/sla-targets";
 import { enrichTicket } from "@/lib/server/ai-enrich";
 import { notifyTicketEvent, statusEvent } from "@/lib/server/notify";
@@ -196,7 +197,7 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
   try {
     let before: BeforeSnapshot | null = null;
     const prevCategory: { category?: string | null; subcategory?: string | null } = {};
-    const staff = ownersSent || typeof b.category === "string" || Number.isInteger(b.escalationLevel) ? await loadStaff() : [];
+    const staff = ownersSent ? await loadStaff() : [];
     let ticket = await withUser(auth.session.user_id, async (c) => {
       const cur = (
         await c.query(
@@ -259,7 +260,7 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
       const aboutTrainer = isAboutTrainer({ category: nextCategory, collectedInfo: recategorised ? null : cur.collected_info });
       const watching = storedOverseers(cur.collected_info).filter((o) => o.level <= cur.escalation_level).map((o) => o.id);
       let newRouting: Record<string, unknown> | null = null;
-      if (aboutTrainer && (ownersSent || recategorised)) {
+      if (aboutTrainer && ownersSent) {
         const pick = (k: string, now: string) => (isAdmin && typeof b[k] === "string" && b[k].trim() ? (b[k] as string) : now);
         const about = {
           title: pick("title", cur.title), description: pick("description", cur.description ?? ""),
@@ -267,8 +268,8 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
         };
         const route = trainerRouteFor(about, staff);
         const had: string[] = cur.assignee_ids?.length ? cur.assignee_ids : cur.assignee_id ? [cur.assignee_id] : [];
-        const asked = [...(b.assigneeId ? [String(b.assigneeId)] : []), ...(Array.isArray(b.assigneeIds) ? strList(b.assigneeIds) : ownersSent && !had.includes(b.assigneeId) ? had.filter((x) => x !== cur.assignee_id) : had)];
-        if (ownersSent && asked.some((x) => !route.allowed.includes(x) && !had.includes(x))) {
+        const asked = [...(b.assigneeId ? [String(b.assigneeId)] : []), ...(Array.isArray(b.assigneeIds) ? strList(b.assigneeIds) : !had.includes(b.assigneeId) ? had.filter((x) => x !== cur.assignee_id) : had)];
+        if (asked.some((x) => !route.allowed.includes(x) && !had.includes(x))) {
           throw Object.assign(new Error(`This is about a trainer, so it can only go to ${allowedSentence(route, staff)}`), { code: "P0001" });
         }
         let owners = [...new Set(asked)].filter((x) => route.allowed.includes(x) && (x === b.assigneeId || !watching.includes(x)));
@@ -333,6 +334,7 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
         sets.push(`sla_status = case when sla_status = 'paused' then 'paused' else 'on_track' end`);
       }
 
+      const routedBefore = await routingFacts(c, id);
       if (sets.length) {
         vals.push(id);
         await c.query(`update tickets set ${sets.join(", ")} where id = $${vals.length}`, vals);
@@ -367,7 +369,7 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
       // Moved into or out of trainer feedback: the stored rule and escalation order follow.
       if (newRouting) {
         await c.query("update tickets set collected_info = coalesce(collected_info, '{}'::jsonb) || $2::jsonb where id = $1", [id, JSON.stringify(newRouting)]);
-      } else if (recategorised && isAboutTrainer({ collectedInfo: cur.collected_info })) {
+      } else if (ownersSent && recategorised && isAboutTrainer({ collectedInfo: cur.collected_info })) {
         await c.query("update tickets set collected_info = collected_info #- '{_routing,rule}' where id = $1", [id]);
       }
 
@@ -392,6 +394,20 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
           });
         }
         await c.query("update tickets set collected_info = coalesce(collected_info, '{}'::jsonb) || jsonb_build_object('_next', $2::jsonb) where id = $1", [id, JSON.stringify(next)]);
+      }
+
+      // An owner chosen by a person stays put when the ticket is later recategorised.
+      const ownersPicked = b.assigneeId !== undefined || Array.isArray(b.assigneeIds);
+      if (ownersPicked) {
+        await c.query(
+          `update tickets set collected_info = coalesce(collected_info, '{}'::jsonb)
+             || jsonb_build_object('_routing', coalesce(collected_info->'_routing', '{}'::jsonb) || '{"decided_by": "manual"}'::jsonb)
+            where id = $1`,
+          [id],
+        );
+      } else if (typeof b.departmentCode === "string" && b.departmentCode && b.status === undefined) {
+        // Handed to a department that wasn't on the ticket: someone there takes it.
+        await ownerForDepartment(c, id, b.departmentCode, cur.department_codes ?? []);
       }
 
       if (b.acknowledge === true) {
@@ -432,7 +448,13 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
       if (now && (now.category !== cur.category || now.subcategory !== cur.subcategory)) {
         await releaseInfoOnly(c, id, { reopen: b.status === undefined });
       }
-      return fetchTicket(c, id);
+      // New category or studio: the right owner and escalation chain may have changed too.
+      if (routedBefore && !ownersPicked) {
+        if (b.departmentCode === undefined && !Array.isArray(b.departmentCodes)) await rerouteTicket(c, id, routedBefore);
+        else await holdToTrainerManagers(c, id, routedBefore);
+      }
+      // Still shown once to whoever made the change, even if it has now left their queue.
+      return withFullAccess(c, () => fetchTicket(c, id));
     });
     if (!ticket) return NextResponse.json({ error: "Not found" }, { status: 404 });
     // The automatic "Owners: ..." line in the history would name overseers as owners.

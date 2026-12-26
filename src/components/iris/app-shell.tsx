@@ -13,16 +13,12 @@ import { IrisLogo } from "./iris-logo";
 import { AccentRandomizer } from "./accent-randomizer";
 import {
   Film,
-  LayoutDashboard,
   Sparkles,
   Ticket,
   UserCircle,
   Building2,
   BarChart3,
   BookOpen,
-  LayoutTemplate,
-  FileBarChart,
-  Plug,
   Mail,
   Settings,
   ChevronLeft,
@@ -38,15 +34,13 @@ import {
   Plus,
   AlertTriangle,
   Brain,
-  Users,
   CheckCircle2,
   Clock,
   Flame,
-  X,
   UserSearch,
   LogOut,
-  Wrench,
-  Radar as RadarIcon,
+  SquarePen,
+  MessageSquareText,
 } from "lucide-react";
 import { useAuth } from "./auth-gate";
 import { getInitials } from "@/lib/iris/utils";
@@ -67,6 +61,9 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { ALL_TICKETS, isOwner } from "@/lib/iris/sample-tickets";
+import { isInfoOnly, isOpen, isPastSla, needsEscalationView } from "@/lib/iris/ticket-rules";
+import { NAV_SECTIONS, VIEW_LABELS, isLocked, sectionOf } from "@/lib/iris/nav";
+import { allFeedback, isToRead, useFeedback } from "@/lib/iris/feedback";
 import { RelativeTime } from "./relative-time";
 import { CommandPalette } from "./command-palette";
 import { ProductTour } from "./product-tour";
@@ -78,44 +75,17 @@ import { readJson } from "@/lib/iris/live-data";
 import { Member360Lookup } from "./member-360";
 import { OnlineUsers } from "./online-users";
 
-interface NavItem {
-  id: ViewName;
-  label: string;
-  icon: React.ComponentType<{ className?: string }>;
-  group: "main" | "browse" | "intelligence" | "config";
-  badge?: () => number;
-  adminOnly?: boolean;
-  /** Locked for executives; managers and admins can open it. */
-  managerOnly?: boolean;
-}
-
-const NAV_ITEMS: NavItem[] = [
-  { id: "today", label: "Today", icon: ListChecks, group: "main" },
-  { id: "ai_assistant", label: "AI Assistant", icon: Sparkles, group: "main" },
-  { id: "overview", label: "Overview", icon: LayoutDashboard, group: "browse" },
-  { id: "all_tickets", label: "All Tickets", icon: Ticket, group: "browse", badge: () => ALL_TICKETS.filter(t => t.status !== "closed" && t.status !== "resolved").length },
-  { id: "my_tickets", label: "My Tickets", icon: UserCircle, group: "browse", badge: () => ALL_TICKETS.filter(t => isOwner(t, useAppStore.getState().currentUser.id) && t.status !== "closed" && t.status !== "resolved").length },
-  { id: "department_queue", label: "Department", icon: Building2, group: "browse" },
-  { id: "escalations", label: "Escalations", icon: AlertTriangle, group: "browse", badge: () => ALL_TICKETS.filter(t => t.status === "escalated" || t.slaStatus === "breached").length },
-  { id: "trainers", label: "Trainers", icon: Users, group: "browse", adminOnly: true },
-  { id: "equipment", label: "Equipment", icon: Wrench, group: "browse" },
-  { id: "radar", label: "Radar", icon: RadarIcon, group: "browse" },
-  { id: "analytics", label: "Analytics", icon: BarChart3, group: "intelligence" },
-  { id: "templates", label: "Templates", icon: LayoutTemplate, group: "intelligence" },
-  { id: "reports", label: "Reports", icon: FileBarChart, group: "intelligence" },
-  { id: "knowledge_base", label: "Knowledge", icon: BookOpen, group: "intelligence" },
-  { id: "momence", label: "Momence", icon: Plug, group: "config" },
-  { id: "email_templates", label: "Emails", icon: Mail, group: "config", managerOnly: true },
-  { id: "settings", label: "Settings", icon: Settings, group: "config" },
-];
-const VIEW_LABELS: Record<string, string> = Object.fromEntries(NAV_ITEMS.map((n) => [n.id, n.label]));
-
-const NAV_GROUPS: { id: NavItem["group"]; label?: string }[] = [
-  { id: "main" },
-  { id: "browse", label: "Browse" },
-  { id: "intelligence", label: "Intelligence" },
-  { id: "config", label: "System" },
-];
+const SECTION_ICON: Record<string, React.ComponentType<{ className?: string }>> = {
+  today: ListChecks,
+  report: SquarePen,
+  tickets: Ticket,
+  feedback: MessageSquareText,
+  insights: BarChart3,
+  studio: Building2,
+  knowledge: BookOpen,
+  ask: Sparkles,
+  admin: Settings,
+};
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const {
@@ -129,6 +99,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     workspaceSettings,
     dataVersion,
     selectTicket,
+    selectedTicketId,
   } = useAppStore(
     useShallow((s) => ({
       currentView: s.currentView,
@@ -141,6 +112,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       workspaceSettings: s.workspaceSettings,
       dataVersion: s.dataVersion,
       selectTicket: s.selectTicket,
+      selectedTicketId: s.selectedTicketId,
     })),
   );
   const inAppPref = useSettingsStore((s) => s.notificationChannels.inApp);
@@ -162,8 +134,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [dataVersion, currentUser.id, currentUser.tier]);
   const breachedCount = React.useMemo(() => {
     void dataVersion;
-    return ALL_TICKETS.filter((t) => t.slaStatus === "breached" && t.status !== "resolved" && t.status !== "closed").length;
+    return ALL_TICKETS.filter((t) => isPastSla(t)).length;
   }, [dataVersion]);
+  const activeSection = sectionOf(currentView);
+  const receipts = useFeedback((s) => s.receipts);
+  const receiptsLoaded = useFeedback((s) => s.loaded);
+  // Who has read what only feeds a menu count here, so a failed load is not worth interrupting anyone.
+  React.useEffect(() => {
+    void useFeedback.getState().load().catch(() => undefined);
+  }, []);
+  const { lateCount, badges } = React.useMemo(() => {
+    void dataVersion;
+    const toRead = receiptsLoaded ? allFeedback().filter((t) => isToRead(t, currentUser.id, receipts)).length : 0;
+    const open = ALL_TICKETS.filter((t) => isOpen(t) && !isInfoOnly(t)).length;
+    const badges: Record<string, { count: number; what: string } | undefined> = {
+      today: todayCount ? { count: todayCount, what: "to do now" } : undefined,
+      tickets: open ? { count: open, what: "open" } : undefined,
+      feedback: toRead ? { count: toRead, what: "to read" } : undefined,
+    };
+    return { lateCount: ALL_TICKETS.filter((t) => needsEscalationView(t)).length, badges };
+  }, [dataVersion, currentUser.id, todayCount, receipts, receiptsLoaded]);
   // Keep the list current while the tab is open: only changed tickets are fetched.
   useVisibleInterval(() => {
     void import("@/lib/iris/live-data").then((m) => m.syncTickets()).catch(() => undefined);
@@ -326,96 +316,50 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           )}
         </button>
 
-        {/* New Issue */}
-        <div className="px-3 pt-3 pb-2 shrink-0">
-          <button
-            type="button"
-            aria-label="New issue"
-            onClick={() => setCurrentView("ai_assistant")}
-            className={cn(
-              "w-full flex items-center justify-center gap-1.5 rounded-lg bg-primary text-primary-foreground text-[12px] font-medium px-3 py-2 transition-opacity hover:opacity-90",
-              sidebarCollapsed && "px-0"
-            )}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            {!sidebarCollapsed && <span>New Issue</span>}
-          </button>
-        </div>
-
         {/* Nav */}
-        <nav className="flex-1 overflow-y-auto px-2 pb-3">
-          {NAV_GROUPS.map((group) => {
-            const items = NAV_ITEMS.filter((i) => i.group === group.id);
-            if (items.length === 0) return null;
-            return (
-              <div key={group.id} className="mb-0.5">
-                {!sidebarCollapsed && group.label && (
-                  <div className="px-2.5 pt-4 pb-1.5 text-[9px] font-semibold uppercase tracking-[0.12em] text-muted-foreground/60">
-                    {group.label}
-                  </div>
-                )}
-                {sidebarCollapsed && group.label && <div className="h-3" />}
-                <div className="space-y-px">
-                  {items.map((item) => {
-                    const isActive = currentView === item.id;
-                    const badgeCount = item.id === "today" ? todayCount : item.badge?.();
-                    const Icon = item.icon;
-                    return (
-                      <Tooltip key={item.id} delayDuration={400}>
-                        <TooltipTrigger asChild>
-                          <button
-                            data-tour={`nav-${item.id}`}
-                            type="button"
-                            aria-label={badgeCount ? `${item.label}, ${badgeCount} open` : item.label}
-                            aria-current={isActive ? "page" : undefined}
-                            onClick={() => {
-                              setCurrentView(item.id);
-                              // Phone overlay: close after navigating.
-                              if (!sidebarCollapsed && window.matchMedia("(max-width: 767px)").matches) toggleSidebar();
-                            }}
-                            className={cn(
-                              "relative w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors",
-                              isActive
-                                ? "bg-primary/10 text-primary"
-                                : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-                              sidebarCollapsed && "justify-center px-0"
-                            )}
-                          >
-                            <Icon className={cn("w-[16px] h-[16px] shrink-0", isActive && "text-primary")} />
-                            {!sidebarCollapsed && <span className="flex-1 text-left truncate">{item.label}</span>}
-                            {!sidebarCollapsed && ((item.adminOnly && currentUser.tier !== "admin") || (item.managerOnly && currentUser.tier === "executive")) && (
-                              <Lock className="w-3 h-3 text-muted-foreground/70 shrink-0" aria-label={item.adminOnly ? "Admins only" : "Managers and admins only"} />
-                            )}
-                            {!sidebarCollapsed && badgeCount != null && badgeCount > 0 && (
-                              <span className={cn(
-                                "text-[10px] font-semibold tabular-nums px-1.5 py-px rounded",
-                                item.id === "escalations"
-                                  ? "bg-rose-500/15 text-rose-600 dark:text-rose-400"
-                                  : "bg-muted text-muted-foreground"
-                              )}>
-                                {badgeCount}
-                              </span>
-                            )}
-                            {sidebarCollapsed && badgeCount != null && badgeCount > 0 && (
-                              <div className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-rose-500" />
-                            )}
-                          </button>
-                        </TooltipTrigger>
-                        {sidebarCollapsed && (
-                          <TooltipContent side="right" className="text-[12px] font-medium">
-                            {item.label}
-                            {badgeCount != null && badgeCount > 0 && (
-                              <span className="ml-1.5 text-muted-foreground">({badgeCount})</span>
-                            )}
-                          </TooltipContent>
-                        )}
-                      </Tooltip>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
+        <nav aria-label="Main" className="flex-1 overflow-y-auto px-2 py-3">
+          <div className="space-y-px">
+            {NAV_SECTIONS.map((section) => {
+              const isActive = activeSection?.id === section.id;
+              const badge = badges[section.id];
+              const Icon = SECTION_ICON[section.id];
+              return (
+                <Tooltip key={section.id} delayDuration={400}>
+                  <TooltipTrigger asChild>
+                    <button
+                      data-tour={`nav-${section.views[0].view}`}
+                      type="button"
+                      aria-label={badge ? `${section.label}, ${badge.count} ${badge.what}` : section.label}
+                      aria-current={isActive ? "page" : undefined}
+                      onClick={() => {
+                        setCurrentView(section.views[0].view);
+                        // Phone overlay: close after navigating.
+                        if (!sidebarCollapsed && window.matchMedia("(max-width: 767px)").matches) toggleSidebar();
+                      }}
+                      className={cn(
+                        "relative w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors",
+                        isActive ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                        sidebarCollapsed && "justify-center px-0"
+                      )}
+                    >
+                      <Icon className={cn("w-[16px] h-[16px] shrink-0", isActive && "text-primary")} />
+                      {!sidebarCollapsed && <span className="flex-1 text-left truncate">{section.label}</span>}
+                      {!sidebarCollapsed && badge && (
+                        <span className="text-[10px] font-semibold tabular-nums px-1.5 py-px rounded bg-muted text-muted-foreground">{badge.count}</span>
+                      )}
+                      {sidebarCollapsed && badge && <div className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-rose-500" />}
+                    </button>
+                  </TooltipTrigger>
+                  {sidebarCollapsed && (
+                    <TooltipContent side="right" className="text-[12px] font-medium">
+                      {section.label}
+                      {badge && <span className="ml-1.5 text-muted-foreground">({badge.count} {badge.what})</span>}
+                    </TooltipContent>
+                  )}
+                </Tooltip>
+              );
+            })}
+          </div>
         </nav>
 
         {/* Footer */}
@@ -544,7 +488,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             type="button"
             data-tour="new-issue"
             aria-label="New issue"
-            onClick={() => setCurrentView("ai_assistant")}
+            onClick={() => setCurrentView("report")}
             className="hidden sm:inline-flex items-center gap-1.5 h-8 px-3 rounded-lg whitespace-nowrap shrink-0 bg-primary text-primary-foreground text-[12px] font-medium shadow-[0_6px_16px_-8px_var(--primary)] hover:brightness-110 transition"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -735,8 +679,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <div className="text-[10px] text-muted-foreground">{currentUser.role}</div>
               </div>
               {[
-                { icon: UserCircle, label: "My tickets", view: "my_tickets" as const },
-                { icon: Building2, label: "My department queue", view: "department_queue" as const },
+                { icon: UserCircle, label: "My work", view: "my_tickets" as const },
+                { icon: Building2, label: "My department", view: "department_queue" as const },
                 { icon: Settings, label: "Settings", view: "settings" as const },
               ].map((it) => (
                 <button key={it.label} type="button" onClick={() => setCurrentView(it.view)} className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[12px] hover:bg-muted/60">
@@ -759,6 +703,37 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <SandboxBanner />
         <RouteSync />
         <SlaBreachBanner />
+
+        {/* The other screens in this part of the menu. A ticket opens over its list, so it hides them. */}
+        {activeSection && activeSection.views.length > 1 && !selectedTicketId && (
+          <nav aria-label={activeSection.label} className="shrink-0 border-b border-border/70 px-3 sm:px-5 overflow-x-auto [scrollbar-width:none]">
+            <div className="flex gap-1">
+              {activeSection.views.map((v, i) => {
+                const on = v.view === currentView;
+                const locked = isLocked(v, currentUser.tier);
+                return (
+                  <button
+                    key={v.view}
+                    type="button"
+                    data-tour={i ? `nav-${v.view}` : undefined}
+                    aria-current={on ? "page" : undefined}
+                    onClick={() => setCurrentView(v.view)}
+                    className={cn(
+                      "flex h-10 items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 text-[12.5px] font-medium transition-colors",
+                      on ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    {v.label}
+                    {v.view === "escalations" && lateCount > 0 && (
+                      <span className="rounded bg-rose-500/15 px-1.5 text-[10px] font-semibold tabular-nums text-rose-600 dark:text-rose-400">{lateCount}</span>
+                    )}
+                    {locked && <Lock className="h-3 w-3 text-muted-foreground/70" aria-label={v.only === "admin" ? "Admins only" : "Managers and admins only"} />}
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
+        )}
 
         {/* Content */}
         <main className="iris-app-main flex-1 overflow-hidden">

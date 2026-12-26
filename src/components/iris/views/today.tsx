@@ -94,7 +94,7 @@ export function TodayView() {
         <div className="iris-card px-6 py-14 text-center">
           <p className="text-[15px] font-semibold">All clear</p>
           <p className="mt-1 text-[13px] text-muted-foreground">No open tickets here.</p>
-          <Button className="mt-4" size="sm" onClick={() => setCurrentView("ai_assistant")}>Report an issue</Button>
+          <Button className="mt-4" size="sm" onClick={() => setCurrentView("report")}>Report an issue</Button>
         </div>
       ) : (
         GROUPS.map((g) => <Group key={`${g.id}:${scope}`} group={g} items={list[g.id]} canAssign={canAssign} />)
