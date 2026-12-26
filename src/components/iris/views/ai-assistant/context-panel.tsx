@@ -97,7 +97,7 @@ export function ContextBar({ state, draft, intake }: { state: ConversationState;
   );
 }
 
-/** Beside the chat: what needs this person now, and more to try. */
+/** Beside the chat: what needs this person now, and issues to report. */
 export function AssistantPanel({ starters, onPick, onShuffle, hold, onPlan }: { starters: Starter[]; onPick: (s: Starter) => void; onShuffle: () => void; hold: React.HTMLAttributes<HTMLElement>; onPlan: () => void }) {
   const dataVersion = useAppStore((s) => s.dataVersion);
   const now = React.useMemo(() => {
@@ -137,7 +137,7 @@ export function AssistantPanel({ starters, onPick, onShuffle, hold, onPlan }: { 
 
       <section {...hold}>
         <div className="flex items-center justify-between mb-2">
-          <h2 className="text-[12.5px] font-semibold">Try next</h2>
+          <h2 className="text-[12.5px] font-semibold">Report an issue</h2>
           <ShuffleButton onClick={onShuffle} />
         </div>
         <div className="space-y-1.5">{starters.map((s) => <StarterButton key={s.id} starter={s} onPick={onPick} />)}</div>

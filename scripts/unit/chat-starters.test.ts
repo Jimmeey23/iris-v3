@@ -14,7 +14,7 @@ const ticket = (o: Partial<Ticket> = {}) =>
     assigneeId: "x", assigneeIds: ["x"], reporterId: "y", escalationLevel: 0, createdAt: ago(100), updatedAt: ago(1), activities: [], comments: [], collectedInfo: {}, ...o }) as unknown as Ticket;
 const user = (o: Partial<CurrentUser> = {}) => ({ id: "me", userId: "u", email: "", name: "Dev Mehta", role: "", tier: "manager", studioCodes: [], ...o }) as CurrentUser;
 const context = (tickets: Ticket[], u = user(), at = now): ChatContext => ({
-  user: u, tickets, now: at, articles: [], ownerName: (id) => (id === "x" ? "Asha Rao" : null), studioName: (c) => (c === "KH" ? "Kwality House" : c),
+  user: u, tickets, now: at, ownerName: (id) => (id === "x" ? "Asha Rao" : null), studioName: (c) => (c === "KH" ? "Kwality House" : c),
   studios: relevantStudios(u, tickets), today: buildToday(tickets, { me: u.id, scope: "mine", canAssign: u.tier !== "executive", ownerName: () => null, now: at }),
 });
 const mine = (o: Partial<Ticket> = {}) => ticket({ assigneeId: "me", assigneeIds: ["me"], ...o });
@@ -47,15 +47,20 @@ describe("Quick starts", () => {
     const b = pickStarters(pool, 4, { recent: a.map((s) => s.id) });
     expect(b.some((s) => a.some((x) => x.id === s.id))).toBe(false);
   });
-  it("keeps team questions for managers", () => {
-    const has = (tier: CurrentUser["tier"], id: string) => starterPool(context(tickets, user({ tier }))).some((s) => s.id.startsWith(id));
-    expect([has("manager", "unowned"), has("executive", "unowned"), has("executive", "sum")]).toEqual([true, false, false]);
+  it("only ever starts a new ticket, and never sends anything", () => {
+    for (const tier of ["manager", "executive"] as const) {
+      for (const s of starterPool(context(tickets, user({ tier })))) {
+        expect(s.label).toStartWith("Report: ");
+        expect(s.fill).toEndWith(": ");
+        expect(Object.keys(s).sort()).toEqual(["family", "fill", "id", "label", "weight"]);
+      }
+    }
   });
-  it("never files a report by itself", () => {
-    for (const s of starterPool(context(tickets)).filter((x) => x.group === "report")) expect(s.act.kind).toBe("fill");
-  });
-  it("still has enough when there are no tickets", () => {
-    expect(pickStarters(starterPool(context([])), 8).length).toBe(8);
+  it("still has enough to keep changing when there are no tickets", () => {
+    const pool = starterPool(context([]));
+    const shown = pickStarters(pool, 8);
+    expect(shown.length).toBe(8);
+    expect(pickStarters(pool, 8, { not: shown }).length).toBe(8);
   });
 });
 

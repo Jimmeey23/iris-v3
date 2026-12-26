@@ -228,16 +228,20 @@ export function AIAssistantView() {
     });
   };
 
+  const starterRef = React.useRef("");
   const handleSend = async (text: string, as?: "auto") => {
-    const mode = as ?? chatMode;
     dictation.stop();
     const trimmed = text.trim();
+    // Begun from a quick start: always a new ticket, however it's worded. Never an answer or the AI agent.
+    const newReport = Boolean(starterRef.current) && trimmed.startsWith(starterRef.current);
+    const mode = newReport ? "report" : as ?? chatMode;
     const files = useAppStore.getState().pendingFiles;
     // A photo on its own is a report too.
     const photoOnly = !trimmed && files.length > 0;
     // Use BOTH the ref (synchronous, prevents race) AND state (for UI feedback)
     if ((!trimmed && !photoOnly) || isProcessingRef.current) return;
     const turn = beginTurn(photoOnly);
+    starterRef.current = "";
     setInput("");
 
     // Add user message immediately
@@ -317,7 +321,10 @@ export function AIAssistantView() {
       // A draft is waiting and nothing newer is open: what they type is about that draft.
       const draftIsLatest = pendingDraft && (!openIntake || msgs.indexOf(pendingDraft) > msgs.indexOf(openIntake));
       const draftIntake = draftIsLatest ? msgs.find((m) => m.id === pendingDraft.intakeMessageId)?.intake : undefined;
-      if (draftIsLatest && draftIntake && !asks && (await addDetailsToIntake(pendingDraft.intakeMessageId!, { ...draftIntake, done: false }, trimmed, "reopen"))) {
+      if (newReport) {
+        await startIntake(trimmed);
+        logTurn("intake", null);
+      } else if (draftIsLatest && draftIntake && !asks && (await addDetailsToIntake(pendingDraft.intakeMessageId!, { ...draftIntake, done: false }, trimmed, "reopen"))) {
         useAppStore.getState().updateAIMessage(pendingDraft.id, { discarded: true, superseded: true });
       } else if (draftIsLatest && !draftIntake && (CORRECTION.test(trimmed) || pendingDraft.ticketDraft?.needs?.length) && !asks) {
         // Drafted by the AI agent: it still has the conversation, so it redrafts.
@@ -657,12 +664,8 @@ export function AIAssistantView() {
   };
   const runStarter = (s: Starter) => {
     if (!starters.settled()) return;
-    const a = s.act;
-    if (a.kind === "ticket") useAppStore.getState().openTicket(a.id, { update: true });
-    else if (a.kind === "article") useAppStore.getState().openKnowledgeArticle(a.id);
-    else if (a.kind === "fill") fillInput(a.text);
-    else if (a.kind === "command") writeNote(a.id);
-    else void handleSend(a.text, "auto");
+    starterRef.current = s.fill.trim();
+    fillInput(s.fill);
   };
 
   // "/" shortcuts
