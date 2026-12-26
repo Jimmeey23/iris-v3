@@ -23,6 +23,8 @@ export type ViewName =
   | "email_templates"
   | "settings";
 
+export type ChatMode = "auto" | "report" | "ask";
+
 interface AppState {
   // Navigation
   currentView: ViewName;
@@ -71,6 +73,11 @@ interface AppState {
   setPendingFiles: (files: File[]) => void;
   /** Put a saved conversation back after a page refresh. */
   restoreChat: (messages: AIMessage[], transcript: any[]) => void;
+
+  /** How the assistant treats messages, and the studio it assumes when none is named. */
+  chatMode: ChatMode;
+  chatStudio: string | null;
+  setChatPrefs: (p: { chatMode?: ChatMode; chatStudio?: string | null }) => void;
 
   // Signed-in user (set by <AuthGate> from /api/auth/me)
   currentUser: CurrentUser;
@@ -288,6 +295,10 @@ export interface AIMessage {
   source?: "ai" | "rules";
   /** Name of the rule that answered (when source is "rules"). */
   rule?: string;
+  /** The opening line. Quick starts show under it until the person says something. */
+  welcome?: boolean;
+  /** On an error: the message that failed, so it can be sent again. */
+  retry?: string;
   /** The question a data answer replied to, so "Ask AI instead" can re-send it to the agent. */
   askAi?: string;
 }
@@ -366,7 +377,10 @@ export const useAppStore = create<AppState>()(
       aiMessages: [],
       addAIMessage: (msg) => set((s) => ({ aiMessages: [...s.aiMessages, msg] })),
       updateAIMessage: (id, patch) => set((s) => ({ aiMessages: s.aiMessages.map((m) => (m.id === id ? { ...m, ...patch } : m)) })),
-      clearAIChat: () => set({ pendingFiles: [], aiMessages: [], aiTranscript: [], conversationState: createInitialState() }),
+      chatMode: "auto",
+      chatStudio: null,
+      setChatPrefs: (p) => set(p),
+      clearAIChat: () => set({ chatMode: "auto", pendingFiles: [], aiMessages: [], aiTranscript: [], conversationState: createInitialState() }),
       pendingFiles: [],
       setPendingFiles: (files) => set({ pendingFiles: files }),
       restoreChat: (messages, transcript) => set({ aiMessages: messages, aiTranscript: transcript as never }),
