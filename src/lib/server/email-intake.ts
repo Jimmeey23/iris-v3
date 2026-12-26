@@ -11,7 +11,7 @@ import { aiClassify, INTAKE_MODEL, type ClassifyContext } from "./ai-classify";
 import { loadEffectiveAiConfig } from "./ai-config";
 import { classify, extractFields, taxonomy } from "./intake";
 import { fetchTicket } from "./tickets";
-import { applyInfoOnlyPolicy } from "./info-only";
+import { fileHostedClassFeedback } from "./info-only";
 import { autoLinkTicket } from "./auto-link";
 import { searchMembers, REGION_LABEL, configuredRegions } from "./momence-core";
 import { getMemberBookings } from "./momence-extra";
@@ -535,7 +535,7 @@ async function fileTicket(i: {
       });
       await c.query("update tickets set sla_response_target = $2, sla_resolution_target = $3 where id = $1", [id, t.slaResponseTarget, t.slaResolutionTarget]);
     }
-    await applyInfoOnlyPolicy(c, id);
+    await fileHostedClassFeedback(c, id);
     // Savepoint: an auto-link failure (e.g. a deadlock) must not abort the transaction
     // and silently roll back the ticket itself.
     await c.query("savepoint auto_link");

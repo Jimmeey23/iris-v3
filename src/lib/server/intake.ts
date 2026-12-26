@@ -79,7 +79,7 @@ const RULES: Array<{ re: RegExp; category: string; subcategory: string; weight?:
   { re: /\b(timing|time change|reschedul|moved the class|class time)/i, category: "Scheduling", subcategory: "Time Change" },
   { re: /\b(trainer|instructor|coach)\b.*\b(late|didn'?t (show|turn up)|no-?show|absent)|\b(late|no-?show)\b.*\b(trainer|instructor)/i, category: "Trainer Feedback", subcategory: "Trainer Punctuality Issues" },
   { re: TRAINER_CONDUCT, category: "Trainer Feedback", subcategory: "Trainer Behaviour" },
-  // Physical or sexual misconduct is a safety report whoever did it, never information-only feedback.
+  // Physical or sexual misconduct is a safety report whoever did it, never trainer feedback.
   { re: /\b(touch|grop|molest|kiss|grab)\w*\b.{0,40}\b(inappropriate|without (her|his|their) consent|private part)|\binappropriate(ly)?\b.{0,20}\b(touch|contact|message|comment)|\b(sexual|molest|grop)\w*/i, category: "Safety and Security", subcategory: "Client Harassment Reports", weight: 8 },
   { re: /\b(hands-?on adjust|adjusted (me|her|him)|touch(ed)? (me|her|him)|physical adjust)/i, category: "Trainer Feedback", subcategory: "Hands-on Adjustments" },
   { re: /\b(too (fast|slow|intense|easy|hard)|intensity|pace|pacing)\b/i, category: "Class Experience", subcategory: "Class Flow and Pacing" },

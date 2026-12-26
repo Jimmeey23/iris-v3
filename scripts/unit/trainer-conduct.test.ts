@@ -15,6 +15,6 @@ test("trainer conduct is recognised however it is worded", async () => {
   expect(await top("trainer said a member was rude to front desk")).not.toBe("Trainer Feedback > Trainer Behaviour");
 });
 
-test("physical misconduct is a safety report, never information-only trainer feedback", async () => {
+test("physical misconduct is a safety report, never trainer feedback", async () => {
   expect(await top("trainer touched a member inappropriately during class")).toBe("Safety and Security > Client Harassment Reports");
 });

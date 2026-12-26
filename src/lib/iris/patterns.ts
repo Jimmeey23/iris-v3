@@ -3,7 +3,8 @@
  *
  * Groups recent tickets that are about the same physical thing in the same place. Narrower
  * than the category-level recurrence badge on purpose: an alert has to name something a
- * person can go and fix. Feedback that is information only never forms a pattern. Pure.
+ * person can go and fix. Trainer feedback never forms a pattern: it is
+ * private to admins, and a root-cause ticket quoting it would not be. Pure.
  */
 import type { Ticket } from "./sample-tickets";
 import { areaOf, subjectOf } from "./ticket-subject";

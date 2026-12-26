@@ -1,7 +1,7 @@
 import { kbFor } from "../../src/lib/iris/intake-details";
 import { describe, expect, it } from "bun:test";
 import { classify, extractFields } from "../../src/lib/server/intake";
-import { isInfoOnlySubcategory, isSafetyReport } from "../../src/lib/server/info-only";
+import { isSafetyReport } from "../../src/lib/server/info-only";
 import { matchStudio, matchTrainer } from "../../src/lib/iris/aliases";
 import { buildRichDraft, detailsFromText } from "../../src/lib/iris/intake-details";
 import { inferPriority, IRIS_STUDIOS } from "../../src/lib/iris/iris-constants";
@@ -44,15 +44,12 @@ describe("Keyword classifier matches whole words", () => {
   });
 });
 
-describe("Safety beats the information-only rule", () => {
-  it("keeps injuries, harassment and P0 open", () => {
-    expect(isInfoOnlySubcategory("Hands-on Adjustments", "Trainer Feedback", "Member was injured by the adjustment")).toBe(false);
-    expect(isInfoOnlySubcategory("Trainer Behaviour", "Trainer Feedback", "Trainer harassed a member")).toBe(false);
-    expect(isInfoOnlySubcategory("Trainer Behaviour", "Trainer Feedback", "rude", "P0")).toBe(false);
-  });
-  it("still files ordinary trainer feedback for information", () => {
-    expect(isInfoOnlySubcategory("Trainer Punctuality Issues", "Trainer Feedback", "Trainer was 5 minutes late")).toBe(true);
-    expect(isInfoOnlySubcategory("Injury Prevention and Safety", "Trainer Feedback", "Great cueing on injury prevention. Injury: No injury")).toBe(true);
+describe("Safety reports", () => {
+  it("spots injuries, harassment and P0, not a mood or a safety-themed name", () => {
+    expect(isSafetyReport("Member was injured by the adjustment")).toBe(true);
+    expect(isSafetyReport("Trainer harassed a member")).toBe(true);
+    expect(isSafetyReport("rude", "P0")).toBe(true);
+    expect(isSafetyReport("Great cueing on injury prevention. Injury: No injury")).toBe(false);
     expect(isSafetyReport("Client mood: Threatening to leave")).toBe(false);
   });
 });

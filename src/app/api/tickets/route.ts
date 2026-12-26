@@ -5,7 +5,7 @@ import { notifyTicketEvent } from "@/lib/server/notify";
 import { enforceRateLimit, userKey } from "@/lib/server/rate-limit";
 import { normalizeIdempotencyKey, idempotentReplayHeader } from "@/lib/iris/ops-policy";
 import { sweepAfterResponse } from "@/lib/server/sweeps";
-import { applyInfoOnlyPolicy } from "@/lib/server/info-only";
+import { SYSTEM_TAGS, fileHostedClassFeedback } from "@/lib/server/info-only";
 import { autoLinkTicket } from "@/lib/server/auto-link";
 import { TICKET_LIST_SELECT, attachThreads, fetchTicket, toClientTicket } from "@/lib/server/tickets";
 import { evaluateRoutingRules, selectBestAssignee, type AssignableEmployee, type RoutingRuleRow } from "@/lib/iris/routing-engine";
@@ -78,7 +78,7 @@ export async function POST(request: Request) {
   if (!title || !category) return NextResponse.json({ error: "Title and category are required" }, { status: 400 });
   const requestedPriority = PRIORITIES.includes(b.priority) ? b.priority : "P2";
   const source = SOURCES.includes(b.source) ? b.source : "manual";
-  const tags = Array.isArray(b.tags) ? b.tags.filter((t: unknown) => typeof t === "string").slice(0, 20) : [];
+  const tags = Array.isArray(b.tags) ? b.tags.filter((t: unknown) => typeof t === "string" && !SYSTEM_TAGS.includes(t)).slice(0, 20) : [];
   const idempotencyKey = normalizeIdempotencyKey(
     request.headers.get("idempotency-key") ?? request.headers.get("x-idempotency-key") ?? b.idempotencyKey,
   );
@@ -308,8 +308,7 @@ export async function POST(request: Request) {
           [id, targets.slaResponseTarget, targets.slaResolutionTarget],
         );
       }
-      // Hosted Class Feedback and the like: owners are told, nothing to resolve, no SLA.
-      await applyInfoOnlyPolicy(c, id);
+      await fileHostedClassFeedback(c, id);
 
       return fetchTicket(c, id);
     });
