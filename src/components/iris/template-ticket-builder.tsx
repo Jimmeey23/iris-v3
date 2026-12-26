@@ -65,6 +65,7 @@ import {
 } from "@/lib/iris/template-ticket";
 import { slaPreview } from "@/lib/iris/sla-display";
 import { uploadAttachments } from "@/lib/iris/attachments";
+import { DuplicatePrompt, joinTicket, useDuplicates } from "@/components/iris/duplicate-prompt";
 import { AttachmentField } from "@/components/iris/attachment-picker";
 
 const PRIORITIES: Priority[] = ["P0", "P1", "P2", "P3"];
@@ -174,6 +175,22 @@ function BuilderForm({ template, onBack, onShowDetails, onAnother }: TemplateTic
   const missing = missingRequired(ctx, draft);
   const progress = completion(ctx, draft);
   const description = assembleTicketDescription(ctx, draft);
+
+  // "Already reported?": checked once the form is complete, before the ticket is filed.
+  const [differs, setDiffers] = React.useState(false);
+  const matches = useDuplicates(
+    created || differs || missing.length || priority === "P0"
+      ? null
+      : {
+          text: summary || description, title, category: ctx.category, subcategory: ctx.subcategory,
+          studioCode: STUDIOS.find((s) => s.name === studio)?.code ?? null, area: area || null, memberName: memberName || null,
+        },
+  );
+  const join = async (t: Parameters<typeof joinTicket>[0]) => {
+    if (!(await joinTicket(t, `${title}\n${summary || description}`, files))) return;
+    if (draftId) deleteDraft(draftId).catch(() => { /* stale draft is harmless; user can delete it */ });
+    useAppStore.getState().openTicket(t.id);
+  };
 
   const areaChoices = form.areaOptions?.length
     ? form.areaOptions
@@ -532,6 +549,8 @@ function BuilderForm({ template, onBack, onShowDetails, onAnother }: TemplateTic
             <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} className="min-h-[64px] text-[13px]" />
           </Field>
         </Section>
+
+        <DuplicatePrompt matches={matches} onJoin={join} onDismiss={() => setDiffers(true)} />
 
         {/* Submit bar */}
         <div className="iris-card p-3 flex items-center gap-3 flex-wrap sticky bottom-3 z-10 shadow-lg">

@@ -1,6 +1,7 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { NextResponse, after, type NextRequest } from "next/server";
 import { withUser } from "@/lib/server/db";
 import { notifyTicketEvent } from "@/lib/server/notify";
+import { refreshNextStep } from "@/lib/server/ai-assist";
 import { dbError, requireSession } from "@/lib/server/auth";
 import { RateLimitError, enforceRateLimit, userKey } from "@/lib/server/rate-limit";
 
@@ -38,6 +39,9 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/tickets
       dedupe: `comment:${comment.id}`,
       comment: { author: comment.author, content: comment.content, isInternal: comment.isInternal },
     });
+    // Re-read who the ticket is waiting on, after the response. Skipped when the person is
+    // confirming a next step themselves in the same update.
+    if (b.keepNextStep !== true) after(() => refreshNextStep(id, session.user_id).then(() => undefined, () => undefined));
     return NextResponse.json({ comment }, { status: 201 });
   } catch (err) {
     return dbError(err);
