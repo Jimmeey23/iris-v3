@@ -34,10 +34,11 @@ export function IntroAnimation() {
   const [visible, setVisible] = React.useState(false);
   const [exiting, setExiting] = React.useState(false);
   const [festive, setFestive] = React.useState(false);
-  React.useEffect(() => {
+  // Before paint, so the app never flashes between the loading screen and the introduction.
+  React.useLayoutEffect(() => {
     if (sessionStorage.getItem("iris-intro-seen")) return;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (isFestive() && !reduced) { setFestive(true); return; }
+    if (isFestive()) { setFestive(true); return; }
     setVisible(true);
     const t1 = setTimeout(() => setExiting(true), reduced ? 300 : 1800);
     const t2 = setTimeout(() => { setVisible(false); sessionStorage.setItem("iris-intro-seen", "1"); }, reduced ? 400 : 2300);

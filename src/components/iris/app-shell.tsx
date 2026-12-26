@@ -308,7 +308,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           type="button"
           aria-label="IRIS home"
           onClick={() => setCurrentView("today")}
-          className="flex items-center gap-3 px-4 h-14 border-b border-sidebar-border shrink-0 hover:bg-sidebar-accent/50 transition-colors"
+          className="iris-sidebar-logo flex items-center gap-3 px-4 h-14 border-b border-sidebar-border shrink-0 hover:bg-sidebar-accent/50 transition-colors"
         >
           <div className="shrink-0 flex transition-transform hover:scale-105">
             <IrisLogo size={sidebarCollapsed ? 30 : 36} />

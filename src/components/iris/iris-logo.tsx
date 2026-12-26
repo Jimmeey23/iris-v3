@@ -1,10 +1,14 @@
 "use client";
 
 import * as React from "react";
+import { isFestive } from "@/lib/iris/festive";
+
+const noSubscribe = () => () => {};
 
 /** A geometric iris: four overlapping apertures around a point of clarity. */
 export function IrisLogo({ size = 32, className }: { size?: number; className?: string }) {
   const id = React.useId().replace(/:/g, "");
+  const festive = React.useSyncExternalStore(noSubscribe, isFestive, () => false);
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" fill="none" className={["iris-logo", className].filter(Boolean).join(" ")} role="img" aria-label="IRIS">
       <defs>
@@ -21,8 +25,14 @@ export function IrisLogo({ size = 32, className }: { size?: number; className?: 
         <path d="M11 32C17.2 25.4 24.2 23.7 32 32C24.2 40.3 17.2 38.6 11 32Z" fill="white" fillOpacity=".58"/>
       </g>
       <circle className="iris-logo-core" cx="32" cy="32" r="3.2" fill="white" style={{ transformOrigin: "32px 32px" }}/>
-      {/* Christmas cap: hidden unless the festive theme is on (app/festive.css) */}
-      <image className="iris-logo-cap" href="/festive/cap.webp" x="-17" y="-15" width="58" height="41.4" transform="rotate(-13 12 6)" aria-hidden="true" />
+      {/* Christmas cap: a strip of 30 frames, stepped through by app/festive.css */}
+      {festive && (
+        <g className="iris-logo-cap" aria-hidden="true">
+          <svg x="-38" y="-57" width="105" height="70.9" viewBox="0 0 240 162">
+            <image href="/festive/cap-swing.webp" width="7200" height="162" />
+          </svg>
+        </g>
+      )}
     </svg>
   );
 }
