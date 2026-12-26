@@ -11,10 +11,13 @@ import {
   Paperclip,
   Mic,
   Trash2,
-  ShieldCheck,
   AlertTriangle,
   Lightbulb,
-  CornerDownLeft,
+  Plus,
+  ArrowDown,
+  Square,
+  Slash,
+  History as HistoryIcon,
   FileText,
   Download,
   Copy,
@@ -31,13 +34,20 @@ import { api } from "@/lib/iris/live-data";
 import { routeDeterministic } from "@/lib/iris/intent-router";
 import { draftFromIntake, missingRequired } from "@/components/iris/intake-card";
 import { FileChips, useFilePicker } from "@/components/iris/attachment-picker";
-import { restoreSavedChat, saveChat } from "@/lib/iris/chat-persist";
+import { archiveChat, clearRecentChats, openRecentChat, recentChats, restoreSavedChat, saveChat, type RecentChat } from "@/lib/iris/chat-persist";
+import { greeting, type Starter } from "@/lib/iris/chat-starters";
+import { handoverNote, matchCommands, planMyDay, type ChatCommand } from "@/lib/iris/chat-commands";
+import { classifyQuestion } from "@/lib/iris/answer-intents";
+import { matchStudio } from "@/lib/iris/aliases";
+import { trainersNamed } from "@/lib/iris/trainer-routing";
+import { ShuffleButton, StarterButton, chatContext, noteSeen, readSeen, shortStudio, useStarters } from "@/components/iris/chat-starters";
+import { CommandMenu, ModePicker, StudioPicker } from "@/components/iris/chat-controls";
 import { intakeFromClassify, type ClassifyResponse } from "@/lib/iris/report";
 import { issueTypeFor } from "@/lib/iris/issue-types";
-import { STUDIO_MAP } from "@/lib/iris/types";
+import { EMPLOYEES, STUDIOS, STUDIO_MAP } from "@/lib/iris/types";
+import { ALL_TICKETS } from "@/lib/iris/sample-tickets";
 import { toast } from "sonner";
 import { useDictation } from "@/components/iris/use-dictation";
-import { buildWelcome } from "@/lib/iris/chat-welcome";
 import { detailsFromText } from "@/lib/iris/intake-details";
 import {
   DropdownMenu,
@@ -50,7 +60,7 @@ import {
 import { exportAndSave, copyChatToClipboard, copySingleMessage, EXPORT_FORMATS, ExportFormat, ExportMeta } from "@/lib/iris/chat-export";
 import { createAgentDraft } from "@/components/iris/views/ai-assistant/shared";
 import { MessageBubble } from "@/components/iris/views/ai-assistant/message";
-import { ContextBar, ConversationIntelligencePanel } from "@/components/iris/views/ai-assistant/context-panel";
+import { ContextBar, AssistantPanel } from "@/components/iris/views/ai-assistant/context-panel";
 import { AIUsageFooter } from "@/components/iris/views/ai-assistant/usage-footer";
 
 /** Reads like a change to what's already there ("make it P0", "actually it was Bandra"). */
@@ -71,7 +81,7 @@ function logTurn(route: "rules" | "intake" | "ai", rule: string | null, escalate
 function looksLikeQuestion(text: string) {
   const t = text.trim().toLowerCase();
   return (
-    /^(why|how (many|often|come)|has |have |did |does |is there|are there|was there|what (happened|is the status|caused)|who (handled|resolved)|can you (check|investigate|find|look into|compare|summari)|investigate|analy[sz]e|compare|summari[sz]e|any (similar|previous|past))/.test(t) ||
+    /^(why|how (many|often|come|do|does|to|can|should|would|long)|what (do|should|can) (i|we)|has |have |did |does |is there|are there|was there|what (happened|is the status|caused)|who (handled|resolved)|can you (check|investigate|find|look into|compare|summari)|investigate|analy[sz]e|compare|summari[sz]e|any (similar|previous|past))/.test(t) ||
     (/\?$/.test(t) && t.split(/\s+/).length > 3 && /\b(before|again|similar|history|pattern|trend|usually|recurring|last time)\b/.test(t))
   );
 }
@@ -96,6 +106,21 @@ export function AIAssistantView() {
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const inputRef = React.useRef<HTMLTextAreaElement>(null);
   const photosRead = React.useRef(new WeakSet<File>());
+  /** The turn being worked on, so it can be stopped. Replaced by the next one. */
+  const turnRef = React.useRef<AbortController | null>(null);
+  const [canStop, setCanStop] = React.useState(false);
+  const chatMode = useAppStore((s) => s.chatMode);
+  const chatStudio = useAppStore((s) => s.chatStudio);
+  const manages = currentUser.tier !== "executive";
+  const fresh = !aiMessages.some((m) => m.role === "user");
+  const starters = useStarters(8, fresh && !input.trim());
+
+  /** A new opening line every time, worked out from what this person has on. */
+  const addWelcome = () => {
+    const text = greeting(chatContext(), readSeen("greeting")[0] ?? null);
+    noteSeen("greeting", [text], 1);
+    addAIMessage({ id: generateId("msg"), role: "assistant", content: text, timestamp: new Date().toISOString(), variant: "default", welcome: true });
+  };
 
   // Initialize with welcome message ONCE on mount only
   // Using a ref guard + empty dep array ensures it never duplicates
@@ -105,16 +130,11 @@ export function AIAssistantView() {
       setHasInitialized(true);
       return;
     }
-    if (aiMessages.length === 0 && !hasInitialized) {
-      const welcome = buildWelcome(currentUser);
-      addAIMessage({
-        id: generateId("msg"),
-        role: "assistant",
-        content: welcome.content,
-        timestamp: new Date().toISOString(),
-        variant: "default",
-        buttons: welcome.buttons,
-      });
+    // Back on this screen without having said anything: greet again with what's true now.
+    const cur = useAppStore.getState().aiMessages;
+    if (cur.length === 1 && cur[0].welcome) useAppStore.getState().restoreChat([], []);
+    if (cur.length <= 1 && !cur.some((m) => !m.welcome) && !hasInitialized) {
+      addWelcome();
       setHasInitialized(true);
     }
   }, []); // Empty deps = run ONCE on mount
@@ -148,10 +168,15 @@ export function AIAssistantView() {
 
   /** Questions IRIS can answer from its own data, without spending AI tokens. */
   const answerFromData = async (message: string): Promise<boolean> => {
+    const signal = turnRef.current?.signal;
+    // Counts and history can be narrowed to the studio picked below the box.
+    const narrows = chatStudio && !matchStudio(message) && ["stats", "history", "equipment"].includes(classifyQuestion(message, STUDIOS)?.kind ?? "");
     const r = await api<{ answered: boolean; content?: string; rule?: string }>("/api/ai/answer", {
       method: "POST",
-      json: { message },
+      signal,
+      json: { message: narrows ? `${message.replace(/[?.!\s]+$/, "")} at ${shortStudio(chatStudio)}?` : message },
     }).catch(() => ({ answered: false }) as { answered: boolean; content?: string; rule?: string });
+    signal?.throwIfAborted();
     if (!r.answered || !r.content) return false;
     addAIMessage({
       id: generateId("msg"),
@@ -172,7 +197,32 @@ export function AIAssistantView() {
     return true;
   };
 
-  const handleSend = async (text: string) => {
+  /** Marks the start of a turn. Everything it does checks this signal, so Stop and New chat both end it. */
+  const beginTurn = (stoppable = true) => {
+    isProcessingRef.current = true;
+    setIsProcessing(true);
+    setCanStop(stoppable);
+    return (turnRef.current = new AbortController());
+  };
+  const endTurn = (turn: AbortController) => {
+    if (turnRef.current !== turn) return; // a new chat has started since
+    turnRef.current = null;
+    isProcessingRef.current = false;
+    setIsProcessing(false);
+    setCanStop(false);
+  };
+  const failTurn = (turn: AbortController, e: unknown, retry?: string) => {
+    if (turnRef.current !== turn) return;
+    const stopped = turn.signal.aborted;
+    addAIMessage({
+      id: generateId("msg"), role: "assistant", timestamp: new Date().toISOString(), source: "rules", retry,
+      variant: stopped ? "info" : "error",
+      content: stopped ? "Stopped." : e instanceof Error ? e.message : "Something went wrong. Try again.",
+    });
+  };
+
+  const handleSend = async (text: string, as?: "auto") => {
+    const mode = as ?? chatMode;
     dictation.stop();
     const trimmed = text.trim();
     const files = useAppStore.getState().pendingFiles;
@@ -180,9 +230,8 @@ export function AIAssistantView() {
     const photoOnly = !trimmed && files.length > 0;
     // Use BOTH the ref (synchronous, prevents race) AND state (for UI feedback)
     if ((!trimmed && !photoOnly) || isProcessingRef.current) return;
-    isProcessingRef.current = true;
+    const turn = beginTurn(photoOnly);
     setInput("");
-    setIsProcessing(true);
 
     // Add user message immediately
     addAIMessage({
@@ -196,10 +245,9 @@ export function AIAssistantView() {
       try {
         await reportFromPhotos();
       } catch (e) {
-        addAIMessage({ id: generateId("msg"), role: "assistant", content: e instanceof Error ? e.message : "Something went wrong. Try again.", timestamp: new Date().toISOString(), variant: "error" });
+        failTurn(turn, e);
       }
-      setIsProcessing(false);
-      isProcessingRef.current = false;
+      endTurn(turn);
       return;
     }
 
@@ -215,15 +263,17 @@ export function AIAssistantView() {
       } else if (await createAgentDraft(card.id, draftFromIntake(card.intake))) {
         useAppStore.getState().updateAIMessage(card.id, { intake: { ...card.intake, done: true } });
       }
-      setIsProcessing(false);
-      isProcessingRef.current = false;
+      endTurn(turn);
       return;
     }
-    const ruled = await routeDeterministic(trimmed, {
+    // Told it's a report: only a "yes" to the waiting draft is anything else.
+    const ruled = mode === "report" && !(pendingDraft && CONFIRM.test(trimmed)) ? null : await routeDeterministic(trimmed, {
       user: currentUser,
       pendingDraft: pendingDraft?.ticketDraft ?? null,
-      fetchJson: (url) => api(url),
+      studioCode: chatStudio,
+      fetchJson: (url) => api(url, { signal: turn.signal }),
     }).catch(() => null);
+    if (turnRef.current !== turn) return; // a new chat was started meanwhile
     if (ruled) {
       if (ruled.action === "create_draft" && pendingDraft?.ticketDraft) {
         const needs = pendingDraft.ticketDraft.needs ?? [];
@@ -247,11 +297,12 @@ export function AIAssistantView() {
         { role: "assistant", content: [{ type: "text", text: `[Answered automatically] ${ruled.content}` }] },
       ]);
       logTurn("rules", ruled.rule);
-      setIsProcessing(false);
-      isProcessingRef.current = false;
+      endTurn(turn);
       return;
     }
 
+    setCanStop(true);
+    const asks = mode === "ask" || (mode === "auto" && looksLikeQuestion(trimmed));
     try {
       // A form is open and the user typed more details → fold them in (no AI).
       const msgs = useAppStore.getState().aiMessages;
@@ -259,17 +310,17 @@ export function AIAssistantView() {
       // A draft is waiting and nothing newer is open: what they type is about that draft.
       const draftIsLatest = pendingDraft && (!openIntake || msgs.indexOf(pendingDraft) > msgs.indexOf(openIntake));
       const draftIntake = draftIsLatest ? msgs.find((m) => m.id === pendingDraft.intakeMessageId)?.intake : undefined;
-      if (draftIsLatest && draftIntake && !looksLikeQuestion(trimmed) && (await addDetailsToIntake(pendingDraft.intakeMessageId!, { ...draftIntake, done: false }, trimmed, "reopen"))) {
+      if (draftIsLatest && draftIntake && !asks && (await addDetailsToIntake(pendingDraft.intakeMessageId!, { ...draftIntake, done: false }, trimmed, "reopen"))) {
         useAppStore.getState().updateAIMessage(pendingDraft.id, { discarded: true, superseded: true });
-      } else if (draftIsLatest && !draftIntake && (CORRECTION.test(trimmed) || pendingDraft.ticketDraft?.needs?.length) && !looksLikeQuestion(trimmed)) {
+      } else if (draftIsLatest && !draftIntake && (CORRECTION.test(trimmed) || pendingDraft.ticketDraft?.needs?.length) && !asks) {
         // Drafted by the AI agent: it still has the conversation, so it redrafts.
         await runAgent(trimmed);
         logTurn("ai", null);
-      } else if (openIntake?.intake && !looksLikeQuestion(trimmed) && (await addDetailsToIntake(openIntake.id, openIntake.intake, trimmed))) {
+      } else if (openIntake?.intake && !asks && (await addDetailsToIntake(openIntake.id, openIntake.intake, trimmed))) {
         // folded into the open form
-      } else if (await answerFromData(trimmed)) {
+      } else if (mode !== "report" && (await answerFromData(trimmed))) {
         // Answered from IRIS data (equipment, counts, history, trainers, knowledge) - no AI.
-      } else if (looksLikeQuestion(trimmed)) {
+      } else if (asks) {
         // Investigation / open question the data path couldn't answer → full agent.
         await runAgent(trimmed);
         logTurn("ai", null);
@@ -279,28 +330,23 @@ export function AIAssistantView() {
         logTurn("intake", null);
       }
     } catch (e) {
-      addAIMessage({
-        id: generateId("msg"),
-        role: "assistant",
-        content: e instanceof Error ? e.message : "Something went wrong. Try again.",
-        timestamp: new Date().toISOString(),
-        variant: "error",
-      });
+      failTurn(turn, e, trimmed);
     }
-
-    setIsProcessing(false);
-    isProcessingRef.current = false;
+    endTurn(turn);
   };
 
   /** Full Claude agent with tools (Momence, ticket history, workload). Costs tokens. */
   const runAgent = async (message: string) => {
     const { aiTranscript, setAiTranscript } = useAppStore.getState();
+    const signal = turnRef.current?.signal;
+    if (chatStudio && !matchStudio(message)) message += `\n(Studio: ${shortStudio(chatStudio)})`;
     const out = await api<{
       transcript: unknown[];
       reply: string;
       draft: AgentTicketDraft | null;
       trace: Array<{ name: string; summary: string; ok: boolean }>;
-    }>("/api/ai/chat", { method: "POST", json: { history: aiTranscript, message } });
+    }>("/api/ai/chat", { method: "POST", signal, json: { history: aiTranscript, message } });
+    signal?.throwIfAborted();
     setAiTranscript(out.transcript);
     addAIMessage({
       id: generateId("msg"),
@@ -323,17 +369,11 @@ export function AIAssistantView() {
     const onAsk = (e: Event) => {
       const question = (e as CustomEvent<string>).detail;
       if (!question || isProcessingRef.current) return;
-      isProcessingRef.current = true;
-      setIsProcessing(true);
+      const turn = beginTurn();
       runAgent(question)
         .then(() => logTurn("ai", "Asked AI instead", true))
-        .catch((err) =>
-          addAIMessage({ id: generateId("msg"), role: "assistant", content: err instanceof Error ? err.message : "Something went wrong.", timestamp: new Date().toISOString(), variant: "error" }),
-        )
-        .finally(() => {
-          setIsProcessing(false);
-          isProcessingRef.current = false;
-        });
+        .catch((err) => failTurn(turn, err))
+        .finally(() => endTurn(turn));
     };
     window.addEventListener("iris:ask-ai", onAsk);
     return () => window.removeEventListener("iris:ask-ai", onAsk);
@@ -374,13 +414,17 @@ export function AIAssistantView() {
   const startIntake = async (typed: string) => {
     const shown = await readPhotos();
     const text = shown ? `${typed}\nPhoto shows: ${shown}` : typed;
-    const r = await api<ClassifyResponse>("/api/intake/classify", { method: "POST", json: { text } });
+    const signal = turnRef.current?.signal;
+    // Only for sorting and routing; the ticket keeps the words as typed.
+    const where = chatStudio && !matchStudio(text) ? `\nStudio: ${shortStudio(chatStudio)}` : "";
+    const r = await api<ClassifyResponse>("/api/intake/classify", { method: "POST", signal, json: { text: text + where } });
+    signal?.throwIfAborted();
     // A best guess the reporter can change beats sending them off to a list of categories.
     const top = r.confident || r.bestGuess ? r.candidates[0] : undefined;
     const f = r.fields ?? {};
-    const intake = intakeFromClassify(text, r);
+    const intake: IntakeState = { ...intakeFromClassify(text, r), studioCode: f.studioCode ?? (where ? chatStudio : null) };
     const lead = top
-      ? `${r.confident ? "Got it - this looks like" : "My best guess is"} **${issueTypeFor(top.category, top.subcategory)?.label ?? top.subcategory ?? top.category}**${f.studioCode ? ` at ${STUDIO_MAP[f.studioCode]?.name ?? f.studioCode}` : ""}. ` +
+      ? `${r.confident ? "Got it - this looks like" : "My best guess is"} **${issueTypeFor(top.category, top.subcategory)?.label ?? top.subcategory ?? top.category}**${intake.studioCode ? ` at ${STUDIO_MAP[intake.studioCode]?.name ?? intake.studioCode}` : ""}. ` +
         (() => {
           const miss = missingRequired(intake);
           const unsure = r.confident ? "" : "If that's not right, tap Edit to change it. ";
@@ -468,8 +512,7 @@ export function AIAssistantView() {
   /** User chose AI investigation for this report. */
   const askAiAbout = async (state: IntakeState) => {
     if (isProcessingRef.current) return;
-    isProcessingRef.current = true;
-    setIsProcessing(true);
+    const turn = beginTurn();
     const details = [
       state.text,
       state.category && `Category: ${state.category}${state.subcategory ? ` › ${state.subcategory}` : ""}`,
@@ -483,10 +526,9 @@ export function AIAssistantView() {
     try {
       await runAgent(`Please investigate this report and draft the ticket:\n${details}`);
     } catch (e) {
-      addAIMessage({ id: generateId("msg"), role: "assistant", content: e instanceof Error ? e.message : "Something went wrong.", timestamp: new Date().toISOString(), variant: "error" });
+      failTurn(turn, e);
     }
-    setIsProcessing(false);
-    isProcessingRef.current = false;
+    endTurn(turn);
   };
 
   const handleButtonClick = (value: string, label: string) => {
@@ -526,23 +568,110 @@ export function AIAssistantView() {
     setTimeout(() => setMsgState("idle"), 1800);
   };
 
-  const handleReset = () => {
-    // Clear everything in one go - no setTimeout, no manual welcome message
-    // The useEffect on mount won't re-run, so we add the welcome directly here
+  /** Ends whatever is running, so a late reply can't land in another chat. */
+  const dropTurn = () => {
+    const turn = turnRef.current;
+    turnRef.current = null;
+    turn?.abort();
     isProcessingRef.current = false;
+    setIsProcessing(false);
+    setCanStop(false);
+  };
+  const newChat = () => {
+    dropTurn();
+    archiveChat();
     clearAIChat();
     setConversationState(createInitialState());
-    // Add fresh welcome message directly (not via useEffect or setTimeout)
-    const welcome = buildWelcome(currentUser);
-    addAIMessage({
-      id: generateId("msg"),
-      role: "assistant",
-      content: welcome.content,
-      timestamp: new Date().toISOString(),
-      variant: "default",
-      buttons: welcome.buttons,
+    setInput("");
+    addWelcome();
+    starters.shuffle();
+    inputRef.current?.focus();
+  };
+  const [recents, setRecents] = React.useState<RecentChat[]>([]);
+
+  // Notes written from ticket data on this device: instant, no tokens.
+  const writeNote = (id: "plan" | "handover") => {
+    if (isProcessingRef.current) return;
+    const c = chatContext();
+    const at = new Date().toISOString();
+    const studio = chatStudio ?? (c.studios.length === 1 || !manages ? c.studios[0] ?? null : null);
+    const staff = EMPLOYEES.map((e) => ({ id: e.id, name: e.name, departmentCode: e.departmentCode }));
+    const [ask, content] =
+      id === "plan"
+        ? ["Plan my day", planMyDay(c.today)]
+        : [
+            `Handover note${studio ? ` for ${shortStudio(studio)}` : ""}`,
+            handoverNote(ALL_TICKETS, {
+              studio,
+              studioName: studio ? shortStudio(studio) : "all studios",
+              ownerName: c.ownerName,
+              aboutTrainer: (t) => t.departmentCode === "TRN" || Boolean(t.departmentCodes?.includes("TRN")) || /trainer|instructor/i.test(`${t.category} ${t.subcategory ?? ""} ${t.title}`) || trainersNamed(t.title, staff).length > 0,
+            }),
+          ];
+    addAIMessage({ id: generateId("msg"), role: "user", content: ask, timestamp: at });
+    addAIMessage({ id: generateId("msg"), role: "assistant", content, timestamp: at, variant: "default", source: "rules", rule: id === "plan" ? "Your Today list" : "Ticket data, trainer tickets left out" });
+    const { aiTranscript, setAiTranscript } = useAppStore.getState();
+    setAiTranscript([...aiTranscript, { role: "user", content: ask }, { role: "assistant", content: [{ type: "text", text: `[Answered automatically] ${content}` }] }]);
+    logTurn("rules", ask.slice(0, 60));
+  };
+
+  const fillInput = (text: string) => {
+    setInput(text);
+    requestAnimationFrame(() => {
+      const el = inputRef.current;
+      el?.focus();
+      el?.setSelectionRange(text.length, text.length);
     });
   };
+  const runStarter = (s: Starter) => {
+    if (!starters.settled()) return;
+    const a = s.act;
+    if (a.kind === "ticket") useAppStore.getState().openTicket(a.id, { update: true });
+    else if (a.kind === "article") useAppStore.getState().openKnowledgeArticle(a.id);
+    else if (a.kind === "fill") fillInput(a.text);
+    else if (a.kind === "command") writeNote(a.id);
+    else void handleSend(a.text, "auto");
+  };
+
+  // "/" shortcuts
+  const [cmdAt, setCmdAt] = React.useState(0);
+  const [cmdClosed, setCmdClosed] = React.useState(false);
+  const commands = React.useMemo(() => matchCommands(input, manages), [input, manages]);
+  const cmdOpen = input.startsWith("/") && !input.includes("\n") && !cmdClosed;
+  React.useEffect(() => { setCmdAt(0); if (!input.startsWith("/")) setCmdClosed(false); }, [input]);
+  const runCommand = (c: ChatCommand) => {
+    setInput("");
+    if (c.fill) fillInput(c.fill);
+    else if (c.send) void handleSend(c.send, "auto");
+    else if (c.id === "new") newChat();
+    else if (c.id === "plan" || c.id === "handover") writeNote(c.id);
+  };
+
+  /** Send a failed message again in place of the failed attempt. */
+  const retry = (m: AIMessage) => {
+    if (!m.retry || isProcessingRef.current) return;
+    const store = useAppStore.getState();
+    const at = store.aiMessages.findIndex((x) => x.id === m.id);
+    const asked = store.aiMessages.slice(0, at).findLastIndex((x) => x.role === "user");
+    store.restoreChat(store.aiMessages.filter((_, i) => i !== at && i !== asked), store.aiTranscript as never[]);
+    void handleSend(m.retry);
+  };
+
+  // The box grows with what's typed.
+  React.useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [input]);
+
+  const [scrolledUp, setScrolledUp] = React.useState(false);
+  const onScroll = () => {
+    const el = scrollRef.current;
+    if (el) setScrolledUp(el.scrollHeight - el.scrollTop - el.clientHeight > 240);
+  };
+  // Not while a report or draft is waiting: that is the thing to finish.
+  const finishing = aiMessages.some((m) => (m.intake && !m.intake.done) || (m.ticketDraft && !m.createdTicket && !m.discarded));
 
   return (
     <div className="flex h-full overflow-hidden">
@@ -557,7 +686,7 @@ export function AIAssistantView() {
           <div className="flex-1 min-w-0">
             <div className="text-[13px] font-semibold flex items-center gap-2 whitespace-nowrap">
               IRIS Assistant
-              <span className="text-[10px] font-medium text-muted-foreground flex items-center gap-1">
+              <span className="hidden sm:flex text-[10px] font-medium text-muted-foreground items-center gap-1">
                 <span className="iris-live-dot" />
                 Online
               </span>
@@ -566,11 +695,36 @@ export function AIAssistantView() {
               Claude · live Momence & ticket data
             </div>
           </div>
-
+          <DropdownMenu onOpenChange={(open) => { if (open) setRecents(recentChats()); }}>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="sm" aria-label="Recent chats" className="h-8 px-2 text-[12px] shrink-0">
+                <HistoryIcon className="w-3.5 h-3.5 sm:mr-1" /><span className="hidden sm:inline">Recent</span>
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-72">
+              <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">Earlier chats in this tab. Cleared when you sign out.</DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              {recents.length === 0 && <div className="px-2 py-3 text-[12px] text-muted-foreground">None yet. When you start a new chat, this one is kept here.</div>}
+              {recents.map((c) => (
+                <DropdownMenuItem key={c.id} className="py-2" onClick={() => { dropTurn(); openRecentChat(c.id); }}>
+                  <span className="min-w-0">
+                    <span className="block text-[12.5px] font-medium truncate">{c.title}</span>
+                    <span className="block text-[11px] text-muted-foreground">{new Date(c.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} · {c.messages.length} messages</span>
+                  </span>
+                </DropdownMenuItem>
+              ))}
+              {recents.length > 0 && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem className="text-[12px] text-rose-600" onClick={clearRecentChats}><Trash2 className="w-3.5 h-3.5" />Delete all of these</DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
           {/* Copy chat - dropdown with multiple formats */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px] shrink-0" disabled={aiMessages.length === 0}>
+              <Button variant="ghost" size="sm" className="hidden sm:inline-flex h-8 px-2 text-[11px] shrink-0" disabled={aiMessages.length === 0}>
                 {copyStatus === "ok" ? (
                   <><Check className="w-3 h-3 mr-1 text-emerald-500" /> Copied</>
                 ) : copyStatus === "err" ? (
@@ -607,7 +761,7 @@ export function AIAssistantView() {
           {/* Export chat - dropdown with multiple formats (download / print) */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px] shrink-0" disabled={aiMessages.length === 0}>
+              <Button variant="ghost" size="sm" className="hidden sm:inline-flex h-8 px-2 text-[11px] shrink-0" disabled={aiMessages.length === 0}>
                 <Download className="w-3 h-3 sm:mr-1" /> <span className="hidden sm:inline">Export</span> <ChevronDown className="w-2.5 h-2.5 ml-0.5 opacity-60" />
               </Button>
             </DropdownMenuTrigger>
@@ -636,22 +790,16 @@ export function AIAssistantView() {
             </DropdownMenuContent>
           </DropdownMenu>
 
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label="Clear chat"
-            className="h-7 px-2 shrink-0 text-[11px] text-rose-600 hover:text-rose-700 hover:bg-rose-500/5"
-            onClick={() => { if (aiMessages.length <= 1 || window.confirm("Clear this chat? Drafts that weren't approved will be lost.")) handleReset(); }}
-          >
-            <Trash2 className="w-3 h-3 sm:mr-1" />
-            <span className="hidden sm:inline">Clear chat</span>
+          <Button variant="outline" size="sm" aria-label="New chat" className="h-8 px-2.5 shrink-0 text-[12px]" onClick={newChat} disabled={fresh}>
+            <Plus className="w-3.5 h-3.5 sm:mr-1" /><span className="hidden sm:inline">New chat</span>
           </Button>
         </div>
 
         {/* Context Bar - highlights fields as they're identified */}
 
         {/* Messages */}
-        <div ref={scrollRef} className="flex-1 overflow-y-auto">
+        <div className="relative flex-1 min-h-0">
+        <div ref={scrollRef} onScroll={onScroll} className="h-full overflow-y-auto">
           <div className="max-w-5xl mx-auto px-5 py-5 space-y-3">
             {aiMessages.map((msg, idx) => (
               <MessageBubble
@@ -663,11 +811,28 @@ export function AIAssistantView() {
                 onIntakeCreate={createFromIntake}
                 onIntakeSubmit={submitIntake}
                 onIntakeAskAi={askAiAbout}
+                onEdit={fillInput}
+                onRetry={retry}
               />
             ))}
+            {fresh && starters.list.length > 0 && (
+              <div className="pl-10" {...starters.hold}>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {starters.list.slice(0, 4).map((s) => <StarterButton key={s.id} starter={s} onPick={runStarter} />)}
+                </div>
+                <div className="mt-1.5 -ml-2"><ShuffleButton onClick={starters.shuffle} /></div>
+              </div>
+            )}
             {isProcessing && <ThinkingIndicator />}
             <div className="h-4" />
           </div>
+        </div>
+        {scrolledUp && (
+          <button type="button" onClick={() => scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" })}
+            className="absolute bottom-3 left-1/2 -translate-x-1/2 inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-border bg-popover text-[12px] font-medium shadow-md hover:bg-accent">
+            <ArrowDown className="w-3.5 h-3.5" />Latest
+          </button>
+        )}
         </div>
 
         {/* Input */}
@@ -693,6 +858,11 @@ export function AIAssistantView() {
                 </div>
               );
             })()}
+            {!fresh && !finishing && !isProcessing && !input && (
+              <div className="mb-2 flex gap-1.5 overflow-x-auto [scrollbar-width:none]" aria-label="Suggestions" {...starters.hold}>
+                {starters.list.slice(0, 4).map((s) => <StarterButton key={s.id} compact starter={s} onPick={runStarter} />)}
+              </div>
+            )}
             <ContextBar state={conversationState} draft={input} intake={[...aiMessages].reverse().find((m) => m.intake && !m.intake.done)?.intake} />
             {pendingFiles.length > 0 && (
               <div className="mb-2 flex items-center gap-2 flex-wrap">
@@ -704,13 +874,14 @@ export function AIAssistantView() {
               data-tour="ai-input"
               onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
               onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); void picker.add(e.dataTransfer.files); } }}
-              className="flex items-end gap-1.5 p-1.5 bg-card border border-border rounded-xl focus-within:border-primary/40 transition-colors">
+              className="relative p-1.5 bg-card border border-border rounded-xl focus-within:border-primary/40 transition-colors">
               {picker.input}
-              <Button variant="ghost" size="icon" type="button" className="h-8 w-8 shrink-0 rounded-lg" aria-label="Attach a photo, PDF or video" title="Attach a photo, PDF or video" onClick={picker.open}>
-                <Paperclip className="w-3.5 h-3.5" />
-              </Button>
+              {cmdOpen && <CommandMenu items={commands} active={Math.min(cmdAt, Math.max(0, commands.length - 1))} onHover={setCmdAt} onPick={runCommand} />}
               <textarea
                 ref={inputRef}
+                aria-label="Message IRIS"
+                aria-controls={cmdOpen ? "iris-commands" : undefined}
+                aria-activedescendant={cmdOpen && commands[cmdAt] ? `iris-cmd-${commands[cmdAt].id}` : undefined}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onPaste={(e) => {
@@ -718,6 +889,18 @@ export function AIAssistantView() {
                   if (e.clipboardData.files.length && !e.clipboardData.getData("text/plain")) { e.preventDefault(); void picker.add(e.clipboardData.files); }
                 }}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
+                  if (cmdOpen && commands.length) {
+                    const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+                    if (step) { e.preventDefault(); setCmdAt((cmdAt + step + commands.length) % commands.length); return; }
+                    if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); runCommand(commands[Math.min(cmdAt, commands.length - 1)]); return; }
+                  }
+                  if (cmdOpen && e.key === "Escape") { e.preventDefault(); setCmdClosed(true); return; }
+                  if (e.key === "ArrowUp" && !input) {
+                    const said = [...aiMessages].reverse().find((m) => m.role === "user");
+                    if (said) { e.preventDefault(); fillInput(said.content); }
+                    return;
+                  }
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
                     handleSend(input);
@@ -728,12 +911,24 @@ export function AIAssistantView() {
                     ? "Type your answer..."
                     : conversationState.stage === "ready"
                     ? "Ask a follow-up..."
+                    : chatMode === "ask"
+                    ? "Ask about tickets, members, classes or how to do something"
                     : "What happened? Type, speak, paste, or add a photo"
                 }
                 rows={1}
-                className="flex-1 resize-none bg-transparent border-0 outline-none text-[13px] py-1.5 px-1 max-h-32 placeholder:text-muted-foreground placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis"
-                style={{ minHeight: "32px" }}
+                className="block w-full resize-none bg-transparent border-0 !outline-none !shadow-none text-[13.5px] leading-relaxed py-1.5 px-2 placeholder:text-muted-foreground placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis"
+                style={{ minHeight: "34px" }}
               />
+              <div className="flex items-center gap-1 mt-0.5">
+              <Button variant="ghost" size="icon" type="button" className="h-8 w-8 shrink-0 rounded-lg" aria-label="Attach a photo, PDF or video" title="Attach a photo, PDF or video" onClick={picker.open}>
+                <Paperclip className="w-3.5 h-3.5" />
+              </Button>
+              <Button variant="ghost" size="icon" type="button" className="h-8 w-8 shrink-0 rounded-lg" aria-label="Shortcuts" title="Shortcuts (type /)" onClick={() => { setCmdClosed(false); fillInput(cmdOpen ? "" : "/"); }}>
+                <Slash className="w-3.5 h-3.5" />
+              </Button>
+              <ModePicker />
+              <StudioPicker />
+              <span className="flex-1" />
               <Button
                 variant="ghost"
                 size="icon"
@@ -746,24 +941,15 @@ export function AIAssistantView() {
               >
                 <Mic className="w-3.5 h-3.5" />
               </Button>
-              <Button
-                size="icon"
-                className="h-8 w-8 shrink-0 rounded-lg"
-                onClick={() => handleSend(input)}
-                aria-label="Send"
-                disabled={(!input.trim() && !pendingFiles.length) || isProcessing}
-              >
-                {isProcessing ? <IrisLoader size="sm" /> : <Send className="w-3.5 h-3.5" />}
-              </Button>
-            </div>
-            <div className="flex items-center justify-between mt-2 px-1">
-              <div className="text-[9px] text-muted-foreground flex items-center gap-1">
-                <ShieldCheck className="w-2.5 h-2.5" />
-                Protected · Audited
-              </div>
-              <div className="text-[9px] text-muted-foreground flex items-center gap-0.5">
-                <CornerDownLeft className="w-2.5 h-2.5" />
-                Enter to send
+              {canStop ? (
+                <Button size="icon" variant="outline" className="h-8 w-8 shrink-0 rounded-lg" onClick={() => turnRef.current?.abort()} aria-label="Stop" title="Stop">
+                  <Square className="w-3 h-3 fill-current" />
+                </Button>
+              ) : (
+                <Button size="icon" className="h-8 w-8 shrink-0 rounded-lg" onClick={() => handleSend(input)} aria-label="Send" title="Send (Enter)" disabled={(!input.trim() && !pendingFiles.length) || isProcessing}>
+                  {isProcessing ? <IrisLoader size="sm" /> : <Send className="w-3.5 h-3.5" />}
+                </Button>
+              )}
               </div>
             </div>
           </div>
@@ -772,7 +958,7 @@ export function AIAssistantView() {
 
       {/* Right Sidebar - Conversation Intelligence */}
       <div className="w-72 border-l border-border hidden lg:flex flex-col bg-sidebar">
-        <ConversationIntelligencePanel state={conversationState} onSend={handleSend} />
+        <AssistantPanel starters={starters.list.slice(4)} onPick={runStarter} onShuffle={starters.shuffle} hold={starters.hold} onPlan={() => writeNote("plan")} />
         <AIUsageFooter refreshKey={aiMessages.length} />
       </div>
 

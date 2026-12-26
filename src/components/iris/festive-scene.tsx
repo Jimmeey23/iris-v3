@@ -16,14 +16,16 @@ const LINES = [
   "Asking Santa for fewer P0s",
 ];
 
+/** Time to fly from off one edge to off the other. Matches xmas-cross in festive.css. */
+const CROSSING_MS = 6500;
+/** Same clamp as .xmas-team in festive.css. */
+const teamWidth = () => Math.min(1080, Math.max(420, window.innerWidth * 0.68));
+
 function Team({ className, ref }: { className?: string; ref?: React.Ref<HTMLDivElement> }) {
   return (
     <div ref={ref} className={cn("xmas-team", className)}>
       <div className="xmas-bob">
-        <picture>
-          <source srcSet="/festive/team-still.webp" media="(prefers-reduced-motion: reduce)" />
-          <img src="/festive/team.webp" width={1400} height={440} alt="" loading="lazy" />
-        </picture>
+        <img src="/festive/team.webp" width={1400} height={440} alt="" loading="lazy" />
       </div>
     </div>
   );
@@ -48,7 +50,7 @@ function Snow({ team, className }: { team?: React.RefObject<HTMLDivElement | nul
   React.useEffect(() => {
     const cv = ref.current;
     const ctx = cv?.getContext("2d");
-    if (!cv || !ctx || !isFestive() || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (!cv || !ctx || !isFestive()) return;
     let w = 0, h = 0, raf = 0, last = performance.now();
     const size = () => {
       const d = Math.min(window.devicePixelRatio || 1, 2);
@@ -101,6 +103,7 @@ function Snow({ team, className }: { team?: React.RefObject<HTMLDivElement | nul
 /** Moonlit village that covers the normal loading screen. CSS keeps it hidden outside the season. */
 export function FestiveScene({ team }: { team?: boolean }) {
   const [line, setLine] = React.useState(0);
+  const teamRef = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
     if (!isFestive()) return;
     const next = () => setLine((l) => (l + 1 + Math.floor(Math.random() * (LINES.length - 1))) % LINES.length);
@@ -114,45 +117,66 @@ export function FestiveScene({ team }: { team?: boolean }) {
       <div className="xmas-stars" />
       <div className="xmas-moon" />
       <div className="xmas-village xmas-village-far" />
-      {team && <Team className="xmas-team-here" />}
+      {team && <Team ref={teamRef} className="xmas-team-cross" />}
       <div className="xmas-village" />
       <div className="xmas-title">
         <IrisLogo size={72} />
         <strong>Dashing through the tickets</strong>
         <span key={line}>{LINES[line]}…</span>
       </div>
-      {team && <Snow className="xmas-snow" />}
+      {team && <Snow team={teamRef} className="xmas-snow" />}
     </div>
   );
 }
 
 /**
- * First page load of a session: the team gallops in over the village, then races off across the
- * app as it appears. A click or key press skips ahead. Never blocks clicks once the app shows.
+ * First page load of a session: the team flies on from where the loading screen has it, then
+ * races off across the app as it appears. A click or key press skips ahead. Never blocks clicks
+ * once the app shows.
  */
 export function FestiveIntro({ onDone }: { onDone: () => void }) {
   const team = React.useRef<HTMLDivElement>(null);
   const [stage, setStage] = React.useState<"wait" | "ride" | "away">("wait");
+  const [path] = React.useState(() => {
+    const vw = window.innerWidth, width = teamWidth(), off = -(vw + width) / 2;
+    // This opens on top of the loading screen, so carry on from where its team has got to.
+    const left = document.querySelector(".xmas-team-cross")?.getBoundingClientRect().left;
+    const from = left === undefined ? off : Math.max(off, left - (vw - width) / 2);
+    const to = vw * 0.06;
+    return { from, to, ms: Math.max(0, ((to - from) / (vw + width)) * CROSSING_MS) };
+  });
   const done = React.useRef(onDone);
   React.useEffect(() => { done.current = onDone; });
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     let live = true;
     const timers: ReturnType<typeof setTimeout>[] = [];
+    // Animations, not CSS transitions: next-themes switches every transition off for a moment
+    // when the saved theme is applied, which would drop the team at its destination mid-flight.
+    const fly = (keyframes: Keyframe[], options: KeyframeAnimationOptions) => team.current?.animate(keyframes, { fill: "both", ...options });
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    fly([{ transform: `translateX(${path.from}px)` }], { duration: 0 });
     const away = () => {
       if (!live) return;
+      const from = team.current ? getComputedStyle(team.current).transform : "none";
+      fly([{ transform: from }, { transform: calm ? "translateX(calc(50vw + 62%))" : "translate(calc(50vw + 62%), -46vh) rotate(-13deg)" }], { duration: 2300, easing: "cubic-bezier(.4, .16, .8, .6)" });
       setStage("away");
       timers.push(setTimeout(() => done.current(), 2600));
       window.removeEventListener("pointerdown", away);
       window.removeEventListener("keydown", away);
     };
-    const ride = () => { if (live) { setStage("ride"); timers.push(setTimeout(away, 3600)); } };
+    const ride = () => {
+      if (!live) return;
+      setStage("ride");
+      fly([{ transform: `translateX(${path.from}px)` }, { transform: `translateX(${path.to}px)` }], { duration: path.ms });
+      timers.push(setTimeout(away, path.ms));
+    };
     // Wait for the picture, but not for long on a slow connection.
     const img = team.current?.querySelector("img");
     void Promise.race([img?.decode().catch(() => {}), new Promise((r) => timers.push(setTimeout(r, 2500)))]).then(ride);
     window.addEventListener("pointerdown", away, { once: true });
     window.addEventListener("keydown", away, { once: true });
     return () => { live = false; timers.forEach(clearTimeout); window.removeEventListener("pointerdown", away); window.removeEventListener("keydown", away); };
-  }, []);
+  }, [path]);
   return (
     <div className={cn("xmas-intro", `xmas-${stage}`)} role="status" aria-label="Loading IRIS">
       <FestiveScene />

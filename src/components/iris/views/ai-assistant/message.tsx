@@ -21,6 +21,7 @@ import {
   X,
   CornerDownLeft,
   Edit2,
+  RotateCcw,
   FileText,
   Copy,
   FileJson,
@@ -32,6 +33,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { IrisAvatar } from "@/components/iris/iris-avatar";
 import { Button } from "@/components/ui/button";
 import { DuplicatePrompt, joinTicket, useDuplicates } from "@/components/iris/duplicate-prompt";
+import { ALL_TICKETS } from "@/lib/iris/sample-tickets";
 import { IntakeCard } from "@/components/iris/intake-card";
 import { slaPreview } from "@/lib/iris/sla-display";
 import { PRIORITY_CONFIG, DEPT_MAP, STUDIO_MAP, EMPLOYEE_MAP } from "@/lib/iris/types";
@@ -55,7 +57,11 @@ export function MessageBubble({
   onIntakeCreate,
   onIntakeSubmit,
   onIntakeAskAi,
+  onEdit,
+  onRetry,
 }: {
+  onEdit?: (text: string) => void;
+  onRetry?: (m: AIMessage) => void;
   message: AIMessage;
   onButtonClick: (value: string, label: string) => void;
   onCopyMessage?: (
@@ -99,7 +105,7 @@ export function MessageBubble({
         {/* Header */}
         <div className="flex items-baseline gap-2 mb-1">
           <span className="text-[11px] font-semibold">{isUser ? "You" : "IRIS"}</span>
-          {!isUser && message.variant !== "error" && <SourceBadge source={message.source ?? "rules"} rule={message.rule} />}
+          {!isUser && message.variant !== "error" && message.variant !== "info" && !message.welcome && <SourceBadge source={message.source ?? "rules"} rule={message.rule} />}
           {!isUser && message.askAi && (
             <button
               type="button"
@@ -114,8 +120,19 @@ export function MessageBubble({
             {new Date(message.timestamp).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true })}
           </span>
 
+          {isUser && onEdit && !message.content.startsWith("Sent ") && (
+            <button type="button" className="iris-msg-action-btn" onClick={() => onEdit(message.content)} title="Put this back in the box to change and send again">
+              <Edit2 className="w-2.5 h-2.5" /> Edit
+            </button>
+          )}
+          {message.retry && onRetry && isLast && (
+            <button type="button" className="iris-msg-action-btn" onClick={() => onRetry(message)}>
+              <RotateCcw className="w-2.5 h-2.5" /> Try again
+            </button>
+          )}
+
           {/* Per-message copy dropdown - shows on hover via .group class */}
-          {onCopyMessage && message.content && (
+          {onCopyMessage && message.content && !message.welcome && (
             <DropdownMenu open={copyMenuOpen} onOpenChange={setCopyMenuOpen}>
               <DropdownMenuTrigger asChild>
                 <button
@@ -383,18 +400,24 @@ export function MessageBubble({
   );
 }
 
+/** **Bold**, and ticket numbers that open the ticket. */
 function renderRichContent(content: string) {
-  // Render markdown-like **bold** formatting
-  const parts = content.split(/(\*\*[^*]+\*\*)/g);
-  return parts.map((part, i) => {
-    if (part.startsWith("**") && part.endsWith("**")) {
-      return (
-        <strong key={i} className="font-semibold text-foreground">
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-    return <React.Fragment key={i}>{part}</React.Fragment>;
+  return content.split(/(\*\*[^*]+\*\*)/g).map((part, i) =>
+    part.startsWith("**") && part.endsWith("**") && part.length > 4 ? (
+      <strong key={i} className="font-semibold text-foreground">{linkTickets(part.slice(2, -2))}</strong>
+    ) : (
+      <React.Fragment key={i}>{linkTickets(part)}</React.Fragment>
+    ),
+  );
+}
+function linkTickets(text: string) {
+  return text.split(/(P57-\d+)/g).map((bit, i) => {
+    const t = i % 2 ? ALL_TICKETS.find((x) => x.ticketId === bit) : undefined;
+    return t ? (
+      <button key={i} type="button" title={t.title} onClick={() => useAppStore.getState().openTicket(t.id)} className="text-primary underline-offset-2 hover:underline focus-visible:underline">{bit}</button>
+    ) : (
+      bit
+    );
   });
 }
 

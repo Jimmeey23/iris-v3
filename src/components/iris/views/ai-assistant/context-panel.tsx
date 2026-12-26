@@ -5,19 +5,18 @@ import { TrainerAvatar } from "@/components/iris/trainer-photo";
 import type { ConversationState } from "@/lib/iris/conversation-engine";
 import { cn } from "@/lib/utils";
 import {
-  Brain,
   Search,
   CheckCircle2,
   Ticket as TicketIcon,
-  Lightbulb,
-  Wand2,
-  MessageSquare,
+  ChevronRight,
   CreditCard,
   Calendar,
   Users,
   History as HistoryIcon,
 } from "lucide-react";
-import type { IntakeState } from "@/lib/iris/store";
+import { useAppStore, type IntakeState } from "@/lib/iris/store";
+import { ShuffleButton, StarterButton, chatContext } from "@/components/iris/chat-starters";
+import type { Starter } from "@/lib/iris/chat-starters";
 import { DEPT_MAP, STUDIO_MAP } from "@/lib/iris/types";
 import { detectLiveContext } from "@/lib/iris/chat-welcome";
 
@@ -119,7 +118,13 @@ export function ContextBar({ state, draft, intake }: { state: ConversationState;
   );
 }
 
-export function ConversationIntelligencePanel({ onSend }: { state?: ConversationState; onSend: (text: string) => void }) {
+/** Beside the chat: what needs this person now, and more to try. */
+export function AssistantPanel({ starters, onPick, onShuffle, hold, onPlan }: { starters: Starter[]; onPick: (s: Starter) => void; onShuffle: () => void; hold: React.HTMLAttributes<HTMLElement>; onPlan: () => void }) {
+  const dataVersion = useAppStore((s) => s.dataVersion);
+  const now = React.useMemo(() => {
+    void dataVersion; // the live list changes in place
+    return chatContext().today.now;
+  }, [dataVersion]);
   const tools: Array<{ icon: React.ComponentType<{ className?: string }>; label: string; detail: string }> = [
     { icon: Search, label: "Momence members", detail: "Mumbai + Bengaluru: contact, visits, tags" },
     { icon: CreditCard, label: "Memberships & bookings", detail: "Credits left, freezes, recent classes, check-ins" },
@@ -130,59 +135,48 @@ export function ConversationIntelligencePanel({ onSend }: { state?: Conversation
   ];
   return (
     <div className="flex-1 overflow-y-auto iris-scrollbar p-4 space-y-6">
-      <div>
-        <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-2.5 flex items-center gap-1.5">
-          <Brain className="w-3 h-3 text-violet-500" />
-          What IRIS can check
+      <section>
+        <div className="flex items-center justify-between mb-2">
+          <h2 className="text-[12.5px] font-semibold">Needs you now{now.length > 0 && <span className="ml-1.5 font-normal text-muted-foreground tabular-nums">{now.length}</span>}</h2>
+          {now.length > 1 && <button type="button" onClick={onPlan} className="text-[11.5px] font-medium text-primary hover:underline">Plan my day</button>}
         </div>
-        <div className="space-y-2">
+        {now.length === 0 ? (
+          <p className="text-[12px] text-muted-foreground">Nothing right now.</p>
+        ) : (
+          <ul className="-mx-2">
+            {now.slice(0, 4).map((i) => (
+              <li key={i.ticket.id}>
+                <button type="button" onClick={() => useAppStore.getState().openTicket(i.ticket.id, { update: true })} className="w-full text-left rounded-lg px-2 py-2 hover:bg-muted transition-colors">
+                  <span className="block text-[12px] font-medium leading-snug line-clamp-2">{i.ticket.title}</span>
+                  <span className="block text-[11px] text-muted-foreground leading-snug mt-0.5 line-clamp-2">{i.ticket.ticketId}. {i.reason}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section {...hold}>
+        <div className="flex items-center justify-between mb-2">
+          <h2 className="text-[12.5px] font-semibold">Try next</h2>
+          <ShuffleButton onClick={onShuffle} />
+        </div>
+        <div className="space-y-1.5">{starters.map((s) => <StarterButton key={s.id} starter={s} onPick={onPick} />)}</div>
+      </section>
+
+      <details className="group">
+        <summary className="cursor-pointer text-[12.5px] font-semibold flex items-center gap-1 list-none [&::-webkit-details-marker]:hidden">
+          <ChevronRight className="w-3.5 h-3.5 transition-transform group-open:rotate-90" />What IRIS can check
+        </summary>
+        <ul className="mt-2.5 space-y-2">
           {tools.map((t) => (
-            <div key={t.label} className="flex items-start gap-2.5">
-              <div className="w-7 h-7 rounded-md bg-muted/60 flex items-center justify-center shrink-0">
-                <t.icon className="w-3.5 h-3.5 text-muted-foreground" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-[12px] font-medium">{t.label}</div>
-                <div className="text-[10px] text-muted-foreground leading-snug">{t.detail}</div>
-              </div>
-            </div>
+            <li key={t.label} className="flex items-start gap-2.5">
+              <t.icon className="w-3.5 h-3.5 mt-0.5 shrink-0 text-muted-foreground" />
+              <span className="min-w-0"><span className="block text-[12px] font-medium">{t.label}</span><span className="block text-[11px] text-muted-foreground leading-snug">{t.detail}</span></span>
+            </li>
           ))}
-        </div>
-      </div>
-
-      <div>
-        <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-2.5 flex items-center gap-1.5">
-          <Wand2 className="w-3 h-3 text-amber-500" />
-          Try asking
-        </div>
-        <div className="space-y-1">
-          {[
-            "The AC in Studio 2 at Kwality House isn't cooling",
-            "A client says her credits are wrong after her last class",
-            "The 7pm class at Supreme HQ started 15 minutes late",
-            "Has the sound system at Kenkere House failed before?",
-          ].map((t) => (
-            <button
-              key={t}
-              onClick={() => onSend(t)}
-              className="w-full text-left px-2 py-1.5 text-[11px] rounded-md hover:bg-violet-500/10 hover:text-violet-600 dark:hover:text-violet-400 transition-colors flex items-center gap-1.5 group"
-            >
-              <MessageSquare className="w-3 h-3 text-muted-foreground group-hover:text-violet-500 shrink-0" />
-              <span className="truncate">{t}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="p-3 rounded-lg bg-gradient-to-br from-violet-500/10 to-indigo-500/5 border border-violet-500/20">
-        <div className="flex items-center gap-1.5 mb-1.5">
-          <Lightbulb className="w-3 h-3 text-violet-500" />
-          <div className="text-[11px] font-semibold">Tip</div>
-        </div>
-        <p className="text-[11px] text-muted-foreground leading-relaxed">
-          Describe it the way you'd tell a colleague: who, where, when. IRIS looks up the member and class itself and only asks what it can't find.
-        </p>
-      </div>
+        </ul>
+      </details>
     </div>
   );
 }

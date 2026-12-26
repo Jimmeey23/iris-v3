@@ -3,15 +3,28 @@
  * still changes on every load. */
 
 /* Cap on the logo */
-.iris-logo-cap { display: none; }
 [data-festive] .iris-logo { overflow: visible; }
-[data-festive] .iris-logo-cap { display: inline; }
+.iris-logo-cap { transform-origin: 32px 6px; animation: xmas-cap-tilt 4s ease-in-out infinite; }
+.iris-logo-cap image { animation: xmas-cap-swing 2s steps(30) infinite; }
+@keyframes xmas-cap-swing { to { transform: translateX(-7200px); } }
+@keyframes xmas-cap-tilt { 0%, 100% { transform: rotate(-7deg); } 50% { transform: rotate(-1deg) translateY(-2px); } }
+/* Room for the cap: a taller logo row, and space above the loader and sign-in logos */
+[data-festive] .iris-sidebar-logo { height: 108px; align-items: flex-end; padding: 0 8px 11px 34px; }
+[data-festive] .iris-sidebar-logo .iris-logo { width: 46px; height: 46px; }
+[data-festive] .iris-sidebar-logo > div:last-child:not(:first-child) { margin-bottom: 5px; }
+[data-festive] .iris-sidebar-logo:has(> div:only-child) { height: 108px; padding: 0 0 11px 22px; }
+[data-festive] .iris-sidebar-logo:has(> div:only-child) .iris-logo { width: 32px; height: 32px; }
+.xmas-title .iris-logo { margin-top: 44px; }
 
-/* Fairy lights along the top bar: two renders of the same string, with different bulbs lit */
-[data-festive] .iris-app-header { position: relative; }
-[data-festive] .iris-app-header::before, [data-festive] .iris-app-header::after { content: ""; position: absolute; inset: -4px 0 auto; height: 24px; pointer-events: none; background: url("/festive/lights-a.webp") repeat-x 0 0 / 128px 24px; }
-[data-festive] .iris-app-header::after { background-image: url("/festive/lights-b.webp"); animation: xmas-twinkle 2.4s ease-in-out infinite; }
-@keyframes xmas-twinkle { 0%, 40% { opacity: 0; } 50%, 90% { opacity: 1; } 100% { opacity: 0; } }
+/* Top bar: snowy pine, berries and candy canes along the top, with snow drifting down from it.
+ * The bar is as tall as the logo row so their lower edges line up. */
+[data-festive] .iris-app-header { --garland: 72px; position: relative; height: 108px; padding-top: 44px; }
+[data-festive] .iris-app-header::before, [data-festive] .iris-app-header::after { content: ""; position: absolute; inset: 0 0 auto; z-index: -1; pointer-events: none; }
+[data-festive] .iris-app-header::before { height: var(--garland); background: url("/festive/garland.webp") repeat-x 0 0 / auto 100%; filter: drop-shadow(0 3px 3px rgba(16, 30, 54, .22)); }
+[data-festive] .iris-app-header::after { top: 22px; height: 132px; --flakes: url("/festive/flakes-light.svg"); background: var(--flakes) 0 0 / 240px, var(--flakes) 90px 0 / 170px; mask-image: linear-gradient(#000 45%, transparent 92%); animation: xmas-snowfall 16s linear infinite; }
+[data-festive].dark .iris-app-header::after { --flakes: url("/festive/flakes-dark.svg"); opacity: .7; }
+@keyframes xmas-snowfall { to { background-position: -48px 240px, 124px 340px; } }
+@media (max-width: 639px) { [data-festive] .iris-app-header { --garland: 54px; height: 92px; padding-top: 32px; } }
 
 /* The scene: accent-coloured northern lights over a moonlit village */
 .xmas-scene { display: none; }
@@ -32,16 +45,15 @@
 /* The team */
 .xmas-team { position: absolute; left: 50%; top: 53%; width: clamp(420px, 68vw, 1080px); margin-left: calc(clamp(420px, 68vw, 1080px) / -2); pointer-events: none; }
 .xmas-team img { display: block; width: 100%; height: auto; filter: drop-shadow(0 16px 18px rgba(3, 9, 28, .38)); }
+.xmas-team-cross { animation: xmas-cross 6.5s linear -1.9s infinite; }
 .xmas-team > .xmas-bob { translate: 0 -50%; animation: xmas-bob 2.3s ease-in-out infinite; }
 
-/* First load: gallop in, ride, race off across the app */
+/* First load: fly on across the village, then race off across the app */
 .xmas-intro { position: fixed; inset: 0; z-index: 110; overflow: hidden; }
 [data-festive] .xmas-intro .xmas-scene { z-index: 0; transition: opacity .8s ease .25s; }
+body:has(.xmas-intro) .xmas-team-cross { visibility: hidden; }
 .xmas-intro > .xmas-snow { transition: opacity 1s ease 1.4s; }
-.xmas-wait > .xmas-team { transform: translate3d(-105vw, 16vh, 0) rotate(-7deg); }
-.xmas-ride > .xmas-team { transform: none; transition: transform 1.5s cubic-bezier(.16, .84, .32, 1.02); }
 .xmas-away { pointer-events: none; }
-.xmas-away > .xmas-team { transform: translate3d(calc(50vw + 62%), -46vh, 0) rotate(-13deg); transition: transform 2.3s cubic-bezier(.62, -.16, .78, .5); }
 .xmas-away .xmas-scene, .xmas-away > .xmas-snow { opacity: 0; }
 
 /* Sign-in: the same village, standing still */
@@ -50,7 +62,12 @@
 [data-festive] .iris-auth-screen .text-muted-foreground:not(.iris-card *) { color: #dbe6fb; }
 
 @keyframes xmas-aurora { from { transform: translateX(-4%) skewX(-6deg); } to { transform: translateX(5%) skewX(8deg) scaleY(1.15); } }
+@keyframes xmas-cross { from { transform: translate3d(calc(-50vw - 50%), 0, 0); } to { transform: translate3d(calc(50vw + 50%), 0, 0); } }
 @keyframes xmas-pass { to { transform: translate3d(calc(var(--tile) * -1), 0, 0); } }
 @keyframes xmas-bob { 0%, 100% { transform: translateY(-9px) rotate(-1.6deg); } 50% { transform: translateY(9px) rotate(.8deg); } }
 @keyframes xmas-line { from { opacity: 0; transform: translateY(7px); } }
-@media (prefers-reduced-motion: reduce) { .xmas-aurora, .xmas-village, .xmas-title span, .xmas-team > .xmas-bob, [data-festive] .iris-app-header::after { animation: none; } }
+/* Reduce Motion: Santa still flies past and the cap still swings, but nothing large pans, tilts or sways. */
+@media (prefers-reduced-motion: reduce) {
+  .xmas-aurora, .xmas-village, .xmas-title span, .xmas-team > .xmas-bob, .iris-logo-cap { animation: none; }
+  .iris-logo-cap { transform: rotate(-4deg); }
+}

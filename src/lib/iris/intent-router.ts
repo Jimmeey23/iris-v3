@@ -15,6 +15,7 @@ import { ALL_TICKETS, getAssignee } from "./sample-tickets";
 import { STATUS_CONFIG, STUDIOS, type Priority } from "./types";
 import type { AgentTicketDraft, CurrentUser } from "./store";
 import { matchStudio, normalizeText } from "./aliases";
+import { parsePeriod } from "./answer-intents";
 
 export type RuleReply = {
   content: string;
@@ -27,6 +28,8 @@ export type RuleReply = {
 type Ctx = {
   user: CurrentUser;
   pendingDraft: AgentTicketDraft | null;
+  /** Studio picked in the chat, used when the message names none. */
+  studioCode?: string | null;
   /** Server lookups (Momence). */
   fetchJson: <T>(url: string) => Promise<T>;
 };
@@ -42,8 +45,8 @@ const fmtTime = (iso: string) =>
 const ISSUE_WORDS =
   /\b(broken|not working|isn'?t working|stopped|leak|complain|complaint|refund|charged|deducted|missing|wrong|late|no[- ]show|injur|hurt|unsafe|fire|smell|dirty|rude|cancel(l)?ed|issue|problem|error|fail|crash|stuck|down|urgent)\b/i;
 
-function studioFrom(text: string) {
-  const code = matchStudio(text);
+function studioFrom(text: string, fallback?: string | null) {
+  const code = matchStudio(text) ?? fallback;
   return code ? STUDIOS.find((s) => s.code === code) : undefined;
 }
 
@@ -101,8 +104,10 @@ export async function routeDeterministic(raw: string, ctx: Ctx): Promise<RuleRep
   }
 
   // ── Queue counts / lists ─────────────────────────────────────────────────
-  const queueAsk = /\b(my|open|pending|unassigned|breached|escalated|critical|p[0-3])\b.*\btickets?\b|\btickets?\b.*\b(open|pending|assigned to me|unassigned|breached)\b|^how many\b.*\btickets?\b/i;
-  if (queueAsk.test(text) && !hasIssue) {
+  const queueAsk = /\b(my|open|pending|unassigned|breached|overdue|escalated|critical|p[0-3])\b.*\btickets?\b|\btickets?\b.*\b(open|pending|assigned to me|unassigned|breached|overdue)\b|^how many\b.*\btickets?\b/i;
+  // "Summarise…" needs the agent; "how many this week" is counted by date on the server.
+  const beyondList = /\b(why|summari[sz]e|compare|analy[sz]e|recommend|draft|write)\b/i.test(text) || (/^how many\b/i.test(text) && Boolean(parsePeriod(text)));
+  if (queueAsk.test(text) && !hasIssue && !beyondList) {
     let list = ALL_TICKETS.slice();
     const parts: string[] = [];
     if (/\b(my|mine|assigned to me)\b/i.test(text)) {
@@ -118,14 +123,17 @@ export async function routeDeterministic(raw: string, ctx: Ctx): Promise<RuleRep
       parts.push("P0");
     }
     if (/\bunassigned\b/i.test(text)) { list = list.filter((x) => !x.assigneeId); parts.push("unassigned"); }
-    if (/\bbreach/i.test(text)) { list = list.filter((x) => isPastSla(x)); parts.push("SLA breached"); }
+    if (/\b(breach|overdue)/i.test(text)) {
+      list = list.filter((x) => isPastSla(x));
+      parts.push("past their deadline");
+    }
     if (/\bescalat/i.test(text)) { list = list.filter((x) => x.status === "escalated" || x.escalationLevel > 0); parts.push("escalated"); }
-    const studio = studioFrom(text);
+    const studio = studioFrom(text, ctx.studioCode);
     if (studio) { list = list.filter((x) => x.studioCode === studio.code); parts.push(`at ${studio.name}`); }
     const wantAll = /\b(all|closed|resolved)\b/i.test(text);
     if (!wantAll) list = list.filter((x) => OPEN(x.status));
     list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    const label = `${wantAll ? "" : "open "}tickets${parts.length ? ` ${parts.join(", ")}` : ""}`;
+    const label = `${wantAll ? "" : "open "}ticket${list.length === 1 ? "" : "s"}${parts.length ? ` ${parts.join(", ")}` : ""}`;
     if (!list.length) return { content: `No ${label}.`, rule: "Ticket queue" };
     const top = list.slice(0, 8).map((x) => `• **${x.ticketId}** ${x.priority} - ${x.title} (${STATUS_CONFIG[x.status]?.label ?? x.status})`);
     return {
@@ -164,7 +172,7 @@ export async function routeDeterministic(raw: string, ctx: Ctx): Promise<RuleRep
     if (/\btomorrow\b/i.test(rest)) day.setDate(day.getDate() + 1);
     const from = new Date(day); from.setHours(0, 0, 0, 0);
     const to = new Date(day); to.setHours(23, 59, 59, 999);
-    const studio = studioFrom(rest);
+    const studio = studioFrom(rest, ctx.studioCode);
     const q = studio ? norm(studio.name.split(",")[0]) : "";
     try {
       const { sessions } = await ctx.fetchJson<{ sessions: Array<{ name: string; startsAt: string; teacher: string | null; location: string | null; booked: number; capacity: number | null; cancelled: boolean }> }>(

@@ -63,7 +63,7 @@ export default function RootLayout({
                 if (festive) {
                   document.documentElement.setAttribute("data-festive", "christmas");
                   var l = document.createElement("link");
-                  l.rel = "preload"; l.as = "image"; l.href = matchMedia("(prefers-reduced-motion: reduce)").matches ? "/festive/team-still.webp" : "/festive/team.webp";
+                  l.rel = "preload"; l.as = "image"; l.href = "/festive/team.webp";
                   document.head.appendChild(l);
                 }
                 var accents = ["blue","indigo","purple","pink","red","orange","green","mint","teal","cyan","violet","emerald","rose","amber"];
