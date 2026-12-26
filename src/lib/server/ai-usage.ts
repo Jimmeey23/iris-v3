@@ -10,7 +10,12 @@ export type AiFeature =
   | "email_intake"
   | "pasted_report"
   | "trainer_analysis"
-  | "report_insights";
+  | "report_insights"
+  | "photo_read"
+  | "ticket_update"
+  | "next_step"
+  | "ticket_search"
+  | "root_cause";
 
 type Usage = {
   input_tokens: number;

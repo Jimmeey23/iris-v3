@@ -4,7 +4,7 @@ import * as React from "react";
 import { useAppStore, AIMessage, type AgentTicketDraft, type IntakeState } from "@/lib/iris/store";
 import { MomenceSearchField } from "@/components/iris/momence-search-field";
 import { cn } from "@/lib/utils";
-import { getInitials } from "@/lib/iris/utils";
+import { generateId, getInitials } from "@/lib/iris/utils";
 import {
   Sparkles,
   Cpu,
@@ -31,6 +31,7 @@ import {
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { IrisAvatar } from "@/components/iris/iris-avatar";
 import { Button } from "@/components/ui/button";
+import { DuplicatePrompt, joinTicket, useDuplicates } from "@/components/iris/duplicate-prompt";
 import { IntakeCard } from "@/components/iris/intake-card";
 import { slaPreview } from "@/lib/iris/sla-display";
 import { PRIORITY_CONFIG, DEPT_MAP, STUDIO_MAP, EMPLOYEE_MAP } from "@/lib/iris/types";
@@ -51,6 +52,7 @@ export function MessageBubble({
   onButtonClick,
   onCopyMessage,
   isLast,
+  onIntakeCreate,
   onIntakeSubmit,
   onIntakeAskAi,
 }: {
@@ -62,6 +64,7 @@ export function MessageBubble({
     setState: (s: "idle" | "ok" | "err") => void,
   ) => void;
   isLast: boolean;
+  onIntakeCreate?: (draft: AgentTicketDraft, intakeMessageId: string) => Promise<boolean>;
   onIntakeSubmit?: (draft: AgentTicketDraft, intakeMessageId: string) => void;
   onIntakeAskAi?: (state: IntakeState) => void;
 }) {
@@ -183,7 +186,7 @@ export function MessageBubble({
               {message.content && (
                 <div className="px-4 pt-3 text-[13px] leading-relaxed whitespace-pre-line">{renderRichContent(message.content)}</div>
               )}
-              <IntakeCard messageId={message.id} state={message.intake} onSubmit={onIntakeSubmit!} onAskAi={onIntakeAskAi!} />
+              <IntakeCard messageId={message.id} state={message.intake} created={message.createdTicket} onCreate={onIntakeCreate!} onSubmit={onIntakeSubmit!} onAskAi={onIntakeAskAi!} />
             </div>
           ) : variant === "draft" && message.ticketDraft ? (
             <AgentDraftCard messageId={message.id} draft={message.ticketDraft} created={message.createdTicket} discarded={message.discarded} superseded={message.superseded} intakeMessageId={message.intakeMessageId} />
@@ -416,6 +419,7 @@ function SourceBadge({ source, rule }: { source: "ai" | "rules"; rule?: string }
 function AgentDraftCard({ messageId, draft, created, discarded, superseded, intakeMessageId }: { messageId: string; draft: AgentTicketDraft; created?: { id: string; ticketId: string }; discarded?: boolean; superseded?: boolean; intakeMessageId?: string }) {
   const { setCurrentView, selectTicket, currentUser } = useAppStore();
   const [creating, setCreating] = React.useState(false);
+  const [differs, setDiffers] = React.useState(false);
   const p = PRIORITY_CONFIG[draft.priority];
   const x = draft.extras;
   const assignee = draft.assigneeId ? EMPLOYEE_MAP[draft.assigneeId] : undefined;
@@ -434,6 +438,19 @@ function AgentDraftCard({ messageId, draft, created, discarded, superseded, inta
     store.updateAIMessage(intakeMessageId, { intake: { ...intake, done: false } });
     store.updateAIMessage(messageId, { discarded: true, superseded: true });
     document.getElementById(`msg-${intakeMessageId}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  const intakeOfDraft = useAppStore((st) => st.aiMessages.find((m) => m.id === intakeMessageId)?.intake);
+  const matches = useDuplicates(
+    created || discarded || draft.priority === "P0" || intakeOfDraft?.notDuplicate || differs
+      ? null
+      : { text: draft.description, title: draft.title, category: draft.category, subcategory: draft.subcategory, studioCode: draft.studioCode, memberId: draft.clientMomenceId, memberName: draft.affectedClient },
+  );
+  const join = async (t: Parameters<typeof joinTicket>[0]) => {
+    const store = useAppStore.getState();
+    if (!(await joinTicket(t, `${draft.title}\n${summary}`, store.pendingFiles))) return;
+    store.setPendingFiles([]);
+    store.updateAIMessage(messageId, { discarded: true });
+    store.addAIMessage({ id: generateId("msg"), role: "assistant", content: `Added your note to **${t.ticketId}**. No new ticket was needed.`, timestamp: new Date().toISOString(), variant: "default", source: "rules", rule: "Already reported" });
   };
   const discard = () => useAppStore.getState().updateAIMessage(messageId, { discarded: true });
 
@@ -479,6 +496,8 @@ function AgentDraftCard({ messageId, draft, created, discarded, superseded, inta
           <div className="text-[14px] font-semibold leading-snug">{draft.title}</div>
           <div className="text-[12px] text-muted-foreground mt-1 whitespace-pre-line">{summary}</div>
         </div>
+
+        <DuplicatePrompt matches={matches} onJoin={join} onDismiss={() => setDiffers(true)} />
 
         {d.verbatim && (
           <blockquote className="border-l-2 border-primary/60 pl-3 text-[12px] italic text-foreground/90">“{d.verbatim}”</blockquote>

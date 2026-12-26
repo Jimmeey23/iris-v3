@@ -29,7 +29,7 @@ import { IrisAvatar } from "@/components/iris/iris-avatar";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/iris/live-data";
 import { routeDeterministic } from "@/lib/iris/intent-router";
-import { missingRequired } from "@/components/iris/intake-card";
+import { draftFromIntake, missingRequired } from "@/components/iris/intake-card";
 import { FileChips, useFilePicker } from "@/components/iris/attachment-picker";
 import { restoreSavedChat, saveChat } from "@/lib/iris/chat-persist";
 import { intakeFromClassify, type ClassifyResponse } from "@/lib/iris/report";
@@ -55,6 +55,8 @@ import { AIUsageFooter } from "@/components/iris/views/ai-assistant/usage-footer
 
 /** Reads like a change to what's already there ("make it P0", "actually it was Bandra"). */
 const CORRECTION = /\b(change|make (it|this)|set (it|the)|should be|should say|actually|correct(ion)?|wrong|instead|update|edit|not (at|in|on)|rather than|priority)\b/i;
+/** Agreeing to the review card on screen. */
+const CONFIRM = /^(yes|yep|yeah|ok(ay)?|sure|confirm(ed)?|approved?|go ahead|looks good|(yes,? )?(please )?(create|file|submit|send)( it| the ticket| ticket| this)?)[\s.!]*$/i;
 
 const PRIORITY_WORDS: Array<[RegExp, "P0" | "P1" | "P2" | "P3"]> = [
   [/\bp0\b|\bcritical\b/i, "P0"], [/\bp1\b|\bhigh\b|\burgent\b/i, "P1"], [/\bp2\b|\bmedium\b/i, "P2"], [/\bp3\b|\blow\b/i, "P3"],
@@ -93,6 +95,7 @@ export function AIAssistantView() {
   const isProcessingRef = React.useRef(false); // Synchronous guard - prevents race conditions
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const inputRef = React.useRef<HTMLTextAreaElement>(null);
+  const photosRead = React.useRef(new WeakSet<File>());
 
   // Initialize with welcome message ONCE on mount only
   // Using a ref guard + empty dep array ensures it never duplicates
@@ -172,8 +175,11 @@ export function AIAssistantView() {
   const handleSend = async (text: string) => {
     dictation.stop();
     const trimmed = text.trim();
+    const files = useAppStore.getState().pendingFiles;
+    // A photo on its own is a report too.
+    const photoOnly = !trimmed && files.length > 0;
     // Use BOTH the ref (synchronous, prevents race) AND state (for UI feedback)
-    if (!trimmed || isProcessingRef.current) return;
+    if ((!trimmed && !photoOnly) || isProcessingRef.current) return;
     isProcessingRef.current = true;
     setInput("");
     setIsProcessing(true);
@@ -182,13 +188,37 @@ export function AIAssistantView() {
     addAIMessage({
       id: generateId("msg"),
       role: "user",
-      content: trimmed,
+      content: photoOnly ? `Sent ${files.map((f) => f.name).join(", ")}` : trimmed,
       timestamp: new Date().toISOString(),
     });
+
+    if (photoOnly) {
+      try {
+        await reportFromPhotos();
+      } catch (e) {
+        addAIMessage({ id: generateId("msg"), role: "assistant", content: e instanceof Error ? e.message : "Something went wrong. Try again.", timestamp: new Date().toISOString(), variant: "error" });
+      }
+      setIsProcessing(false);
+      isProcessingRef.current = false;
+      return;
+    }
 
     // Deterministic first: predictable requests are answered instantly with no AI tokens.
     const pendingMsg = [...useAppStore.getState().aiMessages].reverse().find((m) => m.ticketDraft);
     const pendingDraft = pendingMsg && !pendingMsg.createdTicket && !pendingMsg.discarded ? pendingMsg : undefined;
+    // "Yes, create it" with the review card open means the button, not another detail.
+    const card = [...useAppStore.getState().aiMessages].reverse().find((m) => m.intake && !m.intake.done);
+    if (card?.intake?.category && !pendingDraft && CONFIRM.test(trimmed)) {
+      const gaps = missingRequired(card.intake);
+      if (gaps.length && card.intake.priority !== "P0") {
+        addAIMessage({ id: generateId("msg"), role: "assistant", content: `Almost there. I still need: ${gaps.join(", ")}.`, timestamp: new Date().toISOString(), variant: "default", source: "rules", rule: "Missing answers" });
+      } else if (await createAgentDraft(card.id, draftFromIntake(card.intake))) {
+        useAppStore.getState().updateAIMessage(card.id, { intake: { ...card.intake, done: true } });
+      }
+      setIsProcessing(false);
+      isProcessingRef.current = false;
+      return;
+    }
     const ruled = await routeDeterministic(trimmed, {
       user: currentUser,
       pendingDraft: pendingDraft?.ticketDraft ?? null,
@@ -197,7 +227,7 @@ export function AIAssistantView() {
     if (ruled) {
       if (ruled.action === "create_draft" && pendingDraft?.ticketDraft) {
         const t = await createAgentDraft(pendingDraft.id, pendingDraft.ticketDraft);
-        ruled.content = t ? `Created **${t.ticketId}**. You'll find it under All Tickets.` : "I couldn't create the ticket - see the error above and try again.";
+        ruled.content = t ? `Created **${t.ticketId}**. You'll find it under Tickets.` : "I couldn't create the ticket - see the error above and try again.";
       }
       addAIMessage({
         id: generateId("msg"),
@@ -308,8 +338,41 @@ export function AIAssistantView() {
     return () => window.removeEventListener("iris:ask-ai", onAsk);
   });
 
-  /** Classify a new report and open the structured intake form. */
-  const startIntake = async (text: string) => {
+  /** What the attached photos show, in words. Each file is read once; files that can't be read are still attached. */
+  const readPhotos = async (): Promise<string> => {
+    const files = useAppStore.getState().pendingFiles.filter((f) => /^image\/|pdf$/.test(f.type) && !photosRead.current.has(f)).slice(0, 3);
+    const said = await Promise.all(
+      files.map(async (f) => {
+        photosRead.current.add(f);
+        const body = new FormData();
+        body.append("file", f, f.name);
+        const r = await api<{ outcome: string; text?: string }>("/api/intake/photo", { method: "POST", body }).catch(() => null);
+        return r?.outcome === "read" ? r.text ?? "" : "";
+      }),
+    );
+    return said.filter(Boolean).join("\n");
+  };
+
+  /** A photo with no words: describe it, then treat that as the report (or as more detail for the open one). */
+  const reportFromPhotos = async () => {
+    const shown = await readPhotos();
+    if (!shown) {
+      addAIMessage({
+        id: generateId("msg"), role: "assistant", timestamp: new Date().toISOString(), variant: "default", source: "rules", rule: "Photo not readable",
+        content: "I couldn't tell the issue from that file. Add a line about what's wrong and I'll attach it to the ticket.",
+      });
+      return;
+    }
+    const open = [...useAppStore.getState().aiMessages].reverse().find((m) => m.intake && !m.intake.done);
+    if (open?.intake && (await addDetailsToIntake(open.id, open.intake, `Photo shows: ${shown}`))) return;
+    await startIntake(`Photo shows: ${shown}`);
+    logTurn("intake", null);
+  };
+
+  /** Classify a new report and open the review card. */
+  const startIntake = async (typed: string) => {
+    const shown = await readPhotos();
+    const text = shown ? `${typed}\nPhoto shows: ${shown}` : typed;
     const r = await api<ClassifyResponse>("/api/intake/classify", { method: "POST", json: { text } });
     const top = r.confident ? r.candidates[0] : undefined;
     const f = r.fields ?? {};
@@ -318,10 +381,8 @@ export function AIAssistantView() {
       ? `Got it - this looks like **${issueTypeFor(top.category, top.subcategory)?.label ?? top.subcategory ?? top.category}**${f.studioCode ? ` at ${STUDIO_MAP[f.studioCode]?.name ?? f.studioCode}` : ""}. ` +
         (() => {
           const miss = missingRequired(intake);
-          if (!miss.length) return "Check the details and review the ticket.";
-          return miss.length <= 3
-            ? `Just need: ${miss.join(", ")}.`
-            : `Fill the ${miss.length} marked fields below and I'll draft the ticket.`;
+          if (!miss.length) return "Check it and create the ticket.";
+          return `I just need ${miss.length === 1 ? "one more thing" : `${miss.length} more things`}.`;
         })()
       : r.question
         ? r.question
@@ -397,6 +458,9 @@ export function AIAssistantView() {
   const submitIntake = (draft: AgentTicketDraft, intakeMessageId: string) => {
     addAIMessage({ intakeMessageId, id: generateId("msg"), role: "assistant", content: "", timestamp: new Date().toISOString(), variant: "draft", ticketDraft: draft, source: "rules", rule: "Built from the form" });
   };
+
+  /** Review card → ticket, in one step. */
+  const createFromIntake = async (draft: AgentTicketDraft, intakeMessageId: string) => Boolean(await createAgentDraft(intakeMessageId, draft));
 
   /** User chose AI investigation for this report. */
   const askAiAbout = async (state: IntakeState) => {
@@ -499,10 +563,6 @@ export function AIAssistantView() {
               Claude · live Momence & ticket data
             </div>
           </div>
-          <Button variant="outline" size="sm" className="h-7 text-[11px] shrink-0" aria-label="Report an issue" onClick={() => useAppStore.getState().startReport(input.trim() ? { text: input.trim() } : null)}>
-            <FileText className="w-3 h-3 sm:mr-1" />
-            <span className="hidden sm:inline">Report form</span>
-          </Button>
 
           {/* Copy chat - dropdown with multiple formats */}
           <DropdownMenu>
@@ -597,6 +657,7 @@ export function AIAssistantView() {
                 onButtonClick={handleButtonClick}
                 onCopyMessage={handleMessageCopy}
                 isLast={idx === aiMessages.length - 1}
+                onIntakeCreate={createFromIntake}
                 onIntakeSubmit={submitIntake}
                 onIntakeAskAi={askAiAbout}
               />
@@ -633,10 +694,14 @@ export function AIAssistantView() {
             {pendingFiles.length > 0 && (
               <div className="mb-2 flex items-center gap-2 flex-wrap">
                 <FileChips files={pendingFiles} onRemove={(i) => setPendingFiles(pendingFiles.filter((_, x) => x !== i))} />
-                <span className="text-[10px] text-muted-foreground">Will be attached when the ticket is created</span>
+                <span className="text-[11px] text-muted-foreground">Send it as is, or add a line. It&apos;s attached to the ticket too.</span>
               </div>
             )}
-            <div data-tour="ai-input" className="flex items-end gap-1.5 p-1.5 bg-card border border-border rounded-xl focus-within:border-primary/40 transition-colors">
+            <div
+              data-tour="ai-input"
+              onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
+              onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); void picker.add(e.dataTransfer.files); } }}
+              className="flex items-end gap-1.5 p-1.5 bg-card border border-border rounded-xl focus-within:border-primary/40 transition-colors">
               {picker.input}
               <Button variant="ghost" size="icon" type="button" className="h-8 w-8 shrink-0 rounded-lg" aria-label="Attach a photo, PDF or video" title="Attach a photo, PDF or video" onClick={picker.open}>
                 <Paperclip className="w-3.5 h-3.5" />
@@ -645,6 +710,10 @@ export function AIAssistantView() {
                 ref={inputRef}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
+                onPaste={(e) => {
+                  // A pasted screenshot becomes an attachment; copied text still pastes as text.
+                  if (e.clipboardData.files.length && !e.clipboardData.getData("text/plain")) { e.preventDefault(); void picker.add(e.clipboardData.files); }
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
@@ -656,10 +725,10 @@ export function AIAssistantView() {
                     ? "Type your answer..."
                     : conversationState.stage === "ready"
                     ? "Ask a follow-up..."
-                    : "Describe the issue..."
+                    : "What happened? Type, speak, paste, or add a photo"
                 }
                 rows={1}
-                className="flex-1 resize-none bg-transparent border-0 outline-none text-[13px] py-1.5 px-1 max-h-32 placeholder:text-muted-foreground"
+                className="flex-1 resize-none bg-transparent border-0 outline-none text-[13px] py-1.5 px-1 max-h-32 placeholder:text-muted-foreground placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis"
                 style={{ minHeight: "32px" }}
               />
               <Button
@@ -678,7 +747,8 @@ export function AIAssistantView() {
                 size="icon"
                 className="h-8 w-8 shrink-0 rounded-lg"
                 onClick={() => handleSend(input)}
-                disabled={!input.trim() || isProcessing}
+                aria-label="Send"
+                disabled={(!input.trim() && !pendingFiles.length) || isProcessing}
               >
                 {isProcessing ? <IrisLoader size="sm" /> : <Send className="w-3.5 h-3.5" />}
               </Button>

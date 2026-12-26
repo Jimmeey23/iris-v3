@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { CheckCircle2, ClipboardList, Sparkles, User, Calendar, Users, X, AlertTriangle, ChevronDown } from "lucide-react";
+import { ArrowUpRight, CheckCircle2, ClipboardList, Loader2, Pencil, Sparkles, User, Calendar, Users, X, ChevronDown } from "lucide-react";
+import { DuplicatePrompt, joinTicket, useDuplicates } from "@/components/iris/duplicate-prompt";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { MomenceSearchField } from "@/components/iris/momence-search-field";
@@ -20,7 +21,7 @@ import { realMomenceId } from "@/lib/iris/momence-id";
 import {
   buildRichDraft, memberLines, toMemberSnapshot, WHEN_CHIPS,
 } from "@/lib/iris/intake-details";
-import { essentialMissing, fieldsFor, isEssential, isSpecial, progress, UNKNOWN, type SpecField } from "@/lib/iris/intake-schema";
+import { essentialMissing, fieldsFor, isEssential, isSpecial, UNKNOWN, type SpecField } from "@/lib/iris/intake-schema";
 
 /** Which pickers and questions this report needs comes from the intake schema (one spec per subcategory). */
 type Need = "required" | "optional";
@@ -109,11 +110,16 @@ function Picked({ icon: Icon, text, sub, onClear, avatar }: { icon: React.Compon
 export function IntakeCard({
   messageId,
   state,
+  created,
+  onCreate,
   onSubmit,
   onAskAi,
 }: {
   messageId: string;
   state: IntakeState;
+  created?: { id: string; ticketId: string };
+  /** File it now. Resolves false when the ticket wasn't created. */
+  onCreate: (draft: AgentTicketDraft, intakeMessageId: string) => Promise<boolean>;
   onSubmit: (draft: AgentTicketDraft, intakeMessageId: string) => void;
   onAskAi: (state: IntakeState) => void;
 }) {
@@ -139,7 +145,6 @@ export function IntakeCard({
   const detailFields = fieldsFor(state).filter((f) => !isSpecial(f.key));
   const needs = needsFor(state);
   const missing = missingRequired(state);
-  const prog = progress(state);
   // P0 never waits on paperwork: it can be filed with gaps, which are listed in the ticket.
   const urgentBypass = state.priority === "P0" && !!state.category && missing.length > 0;
   const locked = state.done;
@@ -147,66 +152,51 @@ export function IntakeCard({
   const chooseCategory = (category: string, subcategory: string | null = null) => set(chooseIssueType(state, category, subcategory));
   useRoutePreview(state, set, !locked);
 
-  return (
-    <div>
-      <div className="px-4 pt-3 pb-2.5 border-b border-border bg-muted/30 space-y-2">
-        <div className="flex items-center gap-2">
-          <div className="w-7 h-7 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
-            <ClipboardList className="w-4 h-4" />
-          </div>
-          <div className="min-w-0">
-            <div className="text-[13px] font-semibold leading-tight">Here's what I picked up</div>
-            <div className="text-[10.5px] text-muted-foreground">
-              {state.detectedBy === "ai" ? "Classified with AI" : "Detected from your message"} · edit anything below
-            </div>
-          </div>
-          {state.category && prog.total > 0 && (
-            <span
-              className={cn(
-                "ml-auto text-[11px] font-semibold tabular-nums px-2 py-0.5 rounded-full",
-                prog.done === prog.total ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" : "bg-background border border-border",
-              )}
-            >
-              {prog.done}/{prog.total} answered
-            </span>
-          )}
-        </div>
-        {state.category && prog.total > 0 && (
-          <div className="h-1 rounded-full bg-border overflow-hidden">
-            <div
-              className={cn("h-full transition-all", prog.done === prog.total ? "bg-emerald-500" : "bg-primary")}
-              style={{ width: `${Math.round((prog.done / prog.total) * 100)}%` }}
-            />
-          </div>
-        )}
-      </div>
+  // Questions still open when the card appeared stay on screen while they are being answered;
+  // hiding a box after its first letter would make it impossible to type in.
+  const missingNow = state.category ? essentialMissing(state) : [];
+  const askKey = `${state.category}|${state.subcategory}`;
+  const [asked, setAsked] = React.useState<{ key: string; fields: string[] }>({ key: askKey, fields: [] });
+  const known = asked.key === askKey ? asked.fields : [];
+  const fresh = missingNow.map((f) => f.key).filter((k) => !known.includes(k));
+  if (fresh.length || asked.key !== askKey) setAsked({ key: askKey, fields: [...known, ...fresh] });
+  const [editing, setEditing] = React.useState(false);
+  const [creating, setCreating] = React.useState(false);
 
-      <div className={cn("p-3 sm:p-4 space-y-3", locked && "opacity-60 pointer-events-none")}>
-        {!state.category && state.suggestions.length > 0 && (
-          <div className="flex flex-wrap gap-1.5 pb-1">
-            <span className="text-[11px] text-muted-foreground w-full">Which fits best?</span>
-            {state.suggestions.slice(0, 4).map((s) => (
-              <button
-                key={`${s.category}|${s.subcategory}`}
-                onClick={() => chooseCategory(s.category, s.subcategory)}
-                className="px-2.5 py-1 rounded-full border border-border text-[11px] hover:border-primary hover:bg-primary/5"
-              >
-                {issueTypeFor(s.category, s.subcategory)?.label ?? s.subcategory ?? s.category}
-              </button>
-            ))}
-          </div>
-        )}
+  const text = `${state.summary ?? ""} ${state.text}`.trim();
+  const matches = useDuplicates(
+    // A critical report always gets its own ticket: a note on a slower one could be missed.
+    locked || created || state.notDuplicate || state.priority === "P0" || !state.category
+      ? null
+      : {
+          text, title: state.title, category: state.category, subcategory: state.subcategory, studioCode: state.studioCode, area: state.area,
+          memberId: realMomenceId(state.member?.id) ?? null, memberName: state.member?.name ?? state.clientNameHint,
+        },
+  );
+  const join = async (t: Parameters<typeof joinTicket>[0]) => {
+    const store = useAppStore.getState();
+    const cur = latest();
+    const note = [
+      cur.summary?.trim() || cur.text.trim(),
+      cur.when && `When: ${cur.when}`,
+      cur.area && `Area: ${cur.area}`,
+      (cur.member?.name ?? cur.clientNameHint) && `Member: ${cur.member?.name ?? cur.clientNameHint}`,
+    ].filter(Boolean).join("\n");
+    if (!(await joinTicket(t, note, store.pendingFiles))) return;
+    store.setPendingFiles([]);
+    set({ done: true, joined: { id: t.id, ticketId: t.ticketId } });
+  };
+  const create = async () => {
+    setCreating(true);
+    set({ done: true });
+    const ok = await onCreate(draftFromIntake(latest()), messageId);
+    if (!ok) set({ done: false });
+    setCreating(false);
+  };
 
-        <Section title="What it is">
-        <Row label="Type" need="required" done={!!state.category}>
-          <IssueTypePicker category={state.category} subcategory={state.subcategory} onChange={chooseCategory} />
-        </Row>
-
-        </Section>
-
-        <Section title="Where, who & when">
-        {(needs.studio || state.studioCode) && (
-          <Row label="Studio" need={needs.studio} done={!!state.studioCode}>
+  const rows: Record<string, React.ReactNode> = {
+    studio: (
+      <Row label="Studio" need={needs.studio} done={!!state.studioCode}>
             <div className="flex flex-wrap gap-1.5">
               {STUDIOS.map((s) => (
                 <button
@@ -219,10 +209,9 @@ export function IntakeCard({
               ))}
             </div>
           </Row>
-        )}
-
-        {state.studioCode && (
-          <Row label="Area" need={needs.area} done={!!state.area}>
+    ),
+    area: state.studioCode ? (
+      <Row label="Area" need={needs.area} done={!!state.area}>
             <div className="flex flex-wrap gap-1.5">
               {roomsFor(state.studioCode).map((r) => (
                 <button
@@ -235,10 +224,9 @@ export function IntakeCard({
               ))}
             </div>
           </Row>
-        )}
-
-        {needs.member && (
-          <Row label="Member" need={needs.member} done={!!state.member}>
+    ) : null,
+    member: (
+      <Row label="Member" need={needs.member} done={!!state.member}>
             {state.member ? (
               <div className="space-y-1.5">
                 <Picked icon={User} text={state.member.name} sub={realMomenceId(state.member.id) ?? "Not found in Momence"} onClear={() => set({ member: null, memberSnapshot: null })} />
@@ -261,10 +249,9 @@ export function IntakeCard({
               </>
             )}
           </Row>
-        )}
-
-        {needs.trainer && (
-          <Row label="Trainer" need={needs.trainer} done={!!state.trainer}>
+    ),
+    trainer: (
+      <Row label="Trainer" need={needs.trainer} done={!!state.trainer}>
             {state.trainer ? (
               <Picked icon={Users} avatar={<TrainerAvatar name={state.trainer.name} size={22} />} text={state.trainer.name} onClear={() => set({ trainer: null })} />
             ) : (
@@ -281,10 +268,9 @@ export function IntakeCard({
               </>
             )}
           </Row>
-        )}
-
-        {needs.session && (
-          <Row label="Class" need={needs.session} done={!!state.session}>
+    ),
+    session: (
+      <Row label="Class" need={needs.session} done={!!state.session}>
             {state.session ? (
               <Picked icon={Calendar} text={state.session.name} sub={state.session.subtitle} onClear={() => set({ session: null })} />
             ) : (
@@ -297,10 +283,9 @@ export function IntakeCard({
               />
             )}
           </Row>
-        )}
-
-        {needs.when && (
-          <Row label="When" need={needs.when} done={!!state.when}>
+    ),
+    when: (
+      <Row label="When" need={needs.when} done={!!state.when}>
             <div className="flex flex-wrap items-center gap-1.5">
               {WHEN_CHIPS.map((w) => (
                 <button
@@ -323,20 +308,120 @@ export function IntakeCard({
               )}
             </div>
           </Row>
+    ),
+  };
+  const special = (k: keyof typeof needs) => needs[k] && <React.Fragment key={k}>{rows[k]}</React.Fragment>;
+  const categoryRow = (
+    <Row label="Type" need="required" done={!!state.category}>
+      <IssueTypePicker category={state.category} subcategory={state.subcategory} onChange={chooseCategory} />
+    </Row>
+  );
+  const gaps = fieldsFor(state).filter((f) => known.includes(f.key) || fresh.includes(f.key));
+
+  const draft = state.category ? buildRichDraft(state, useAppStore.getState().currentUser) : null;
+  const infoOnly = Boolean(state.routing?.infoOnly);
+  const facts: Array<[string, string | null | undefined]> = [
+    ["Type", issueTypeFor(state.category, state.subcategory)?.label ?? state.subcategory ?? state.category],
+    ["Where", [state.studioCode && STUDIO_MAP[state.studioCode]?.name.split(",")[0], state.area].filter(Boolean).join(", ")],
+    ["Member", state.member?.name ?? state.clientNameHint],
+    ["Trainer", state.trainer?.name ?? state.trainerNameHint],
+    ["Class", state.session?.name],
+    ["When", state.when],
+    // Feedback is shared to be read: it has no priority to act on and no deadline.
+    ["Priority", infoOnly ? null : PRIORITY_CONFIG[state.priority].label],
+    [infoOnly ? "Shared with" : "Goes to", draft?.extras.owner?.name ?? (state.department ? DEPT_MAP[state.department]?.name : null)],
+    ["Fix due", infoOnly ? null : draft?.extras.expectedClosure],
+  ];
+
+  const finished = created ?? state.joined;
+  if (finished) {
+    return (
+      <div className="px-4 py-3.5 flex items-center gap-2 flex-wrap">
+        <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+        <span className="text-[13px] font-medium">{created ? `Ticket ${finished.ticketId} created` : `Your note was added to ${finished.ticketId}`}</span>
+        <Button size="sm" variant="outline" className="ml-auto h-8 text-[12px]" onClick={() => useAppStore.getState().openTicket(finished.id)}>
+          Open ticket<ArrowUpRight className="w-3.5 h-3.5 ml-1" />
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <div className={cn("p-3 sm:p-4 space-y-3", locked && "opacity-60 pointer-events-none")}>
+        {state.category && (
+          <section>
+            <div className="flex items-start gap-3">
+              <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                <ClipboardList className="w-4 h-4" />
+              </div>
+              <h3 className="text-[15px] font-semibold leading-snug flex-1 min-w-0 pt-1">{draft?.draft.title}</h3>
+              <Button size="sm" variant="ghost" className="h-8 text-[12px] shrink-0" aria-expanded={editing} onClick={() => setEditing(!editing)}>
+                {editing ? "Done editing" : <><Pencil className="w-3.5 h-3.5 mr-1" />Edit</>}
+              </Button>
+            </div>
+            <dl className="mt-3 grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2.5">
+              {facts.filter(([, v]) => v).map(([k, v]) => (
+                <div key={k} className="min-w-0">
+                  <dt className="text-[11px] text-muted-foreground">{k}</dt>
+                  <dd className="text-[13px] font-medium leading-snug break-words">{v}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
         )}
 
-        </Section>
+        <DuplicatePrompt matches={matches} onJoin={join} onDismiss={() => set({ notDuplicate: true })} />
 
-        {state.category && detailFields.length > 0 && (
-          <Section title="What happened">
-        {detailFields.map((f) => (
-          <DetailRow key={f.key} field={{ ...f, required: false }} value={state.details?.[f.key] ?? ""} onChange={(v) => setDetail(f.key, v)} />
-        ))}
+        {!state.category && (
+          <Section title="What kind of issue is it?">
+            {state.suggestions.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 py-1.5">
+                {state.suggestions.slice(0, 4).map((s) => (
+                  <button key={`${s.category}|${s.subcategory}`} onClick={() => chooseCategory(s.category, s.subcategory)} className={chip(false)}>
+                    {issueTypeFor(s.category, s.subcategory)?.label ?? s.subcategory ?? s.category}
+                  </button>
+                ))}
+              </div>
+            )}
+            {categoryRow}
           </Section>
         )}
 
-        <Section title="Priority & routing">
-        <Row label="Priority">
+        {state.category && !editing && gaps.length > 0 && (
+          <Section title={missing.length ? `Just ${missing.length === 1 ? "one thing" : `${missing.length} things`} left` : "All answered"}>
+            {gaps.map((f) =>
+              isSpecial(f.key) ? <React.Fragment key={f.key}>{rows[f.key]}</React.Fragment>
+                : <DetailRow key={f.key} field={f} value={state.details?.[f.key] ?? ""} onChange={(v) => setDetail(f.key, v)} />,
+            )}
+          </Section>
+        )}
+
+        {state.category && editing && (
+          <>
+            <Section title="What it is">
+              <Row label="Title" done={!!state.title}>
+                <input value={state.title ?? ""} placeholder={draft?.draft.title} maxLength={200} aria-label="Ticket title" onChange={(e) => set({ title: e.target.value || null })} className={control} />
+              </Row>
+              {categoryRow}
+            </Section>
+            <Section title="Where, who and when">
+              {(needs.studio || state.studioCode) && rows.studio}
+              {rows.area}
+              {special("member")}
+              {special("trainer")}
+              {special("session")}
+              {special("when")}
+            </Section>
+            {detailFields.length > 0 && (
+              <Section title="What happened">
+                {detailFields.map((f) => (
+                  <DetailRow key={f.key} field={{ ...f, required: isEssential(f) }} value={state.details?.[f.key] ?? ""} onChange={(v) => setDetail(f.key, v)} />
+                ))}
+              </Section>
+            )}
+            <Section title="Priority and owner">
+              <Row label="Priority">
           <div className="flex flex-wrap items-center gap-1.5">
             {(["P0", "P1", "P2", "P3"] as const).map((p) => (
               <button
@@ -354,52 +439,35 @@ export function IntakeCard({
             {state.prioritySuggested && <span className="text-[10px] text-muted-foreground">suggested from similar tickets</span>}
           </div>
         </Row>
-
-        {(state.department || state.manualRouting) && (
-          <RoutingRow state={state} locked={locked} onChange={(manualRouting) => set({ manualRouting })} />
+              {(state.department || state.manualRouting) && (
+                <RoutingRow state={state} locked={locked} onChange={(manualRouting) => set({ manualRouting })} />
+              )}
+            </Section>
+          </>
         )}
-        </Section>
       </div>
 
       <div className="px-4 py-3 border-t border-border flex flex-wrap items-center gap-2">
         {state.done ? (
-          <span className="text-[12px] text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
-            <CheckCircle2 className="w-3.5 h-3.5" />Draft prepared below
+          <span className="text-[12px] text-muted-foreground flex items-center gap-1.5">
+            {creating ? <><Loader2 className="w-3.5 h-3.5 animate-spin" />Creating the ticket…</> : <><CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />Full draft is below</>}
           </span>
         ) : (
           <>
-            {missing.length > 0 ? (
-              <span className="text-[11px] text-amber-600 dark:text-amber-400 flex items-center gap-1 min-w-0">
-                <AlertTriangle className="w-3 h-3 shrink-0" />
-                <span className="truncate" title={missing.join(", ")}>
-                  {urgentBypass ? "Urgent - you can file now; still missing: " : `Draft unlocks once ${missing.length} more ${missing.length === 1 ? "answer is" : "answers are"} in: `}
-                  {missing.slice(0, 4).join(", ")}{missing.length > 4 ? ` +${missing.length - 4} more` : ""}
-                </span>
-              </span>
-            ) : (
-              <span className="text-[11px] text-muted-foreground">Looks complete. Type more details in the chat to add them.</span>
-            )}
-            <Button
-              variant="outline"
-              size="sm"
-              className="ml-auto h-8 text-[11px]"
-              onClick={() => onAskAi(state)}
-              title="Uses AI: checks Momence, past tickets and staff workload, then drafts"
-            >
-              <Sparkles className="w-3.5 h-3.5 mr-1" />Investigate with AI
-            </Button>
-            <Button
-              size="sm"
-              className="h-8 text-[12px]"
-              disabled={missing.length > 0 && !urgentBypass}
-              variant={urgentBypass ? "destructive" : "default"}
-              onClick={() => {
-                set({ done: true });
-                onSubmit(draftFromIntake(state), messageId);
-              }}
-            >
-              {urgentBypass ? "File urgent ticket" : "Review ticket"}<ChevronDown className="w-3.5 h-3.5 ml-1 -rotate-90" />
-            </Button>
+            <button type="button" className="text-[12px] text-muted-foreground hover:text-foreground inline-flex items-center gap-1" onClick={() => onAskAi(state)} title="Checks Momence, past tickets and staff workload, then drafts">
+              <Sparkles className="w-3.5 h-3.5" />Investigate with AI
+            </button>
+            {urgentBypass && <span className="text-[12px] text-rose-600 dark:text-rose-400">Urgent: you can file now and add the rest later.</span>}
+            <div className="ml-auto flex items-center gap-2">
+              {!missing.length && (
+                <Button size="sm" variant="ghost" className="h-9 text-[12px]" onClick={() => { set({ done: true }); onSubmit(draftFromIntake(state), messageId); }}>
+                  See full draft
+                </Button>
+              )}
+              <Button size="sm" className="h-9 px-4 text-[13px]" disabled={missing.length > 0 && !urgentBypass} variant={urgentBypass ? "destructive" : "default"} onClick={() => void create()}>
+                {missing.length > 0 && !urgentBypass ? `Answer ${missing.length} more to create` : urgentBypass ? "File urgent ticket" : "Create ticket"}
+              </Button>
+            </div>
           </>
         )}
       </div>

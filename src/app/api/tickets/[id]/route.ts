@@ -3,6 +3,7 @@ import { asSystem, withUser } from "@/lib/server/db";
 import { dbError, requireSession } from "@/lib/server/auth";
 import { enforceRateLimit, userKey } from "@/lib/server/rate-limit";
 import { fetchTicket } from "@/lib/server/tickets";
+import { cleanNextStep, isDone, storedNextStep } from "@/lib/iris/next-step";
 import { INFO_ONLY_TAG, applyInfoOnlyPolicy, releaseInfoOnly } from "@/lib/server/info-only";
 import { ownerForDepartment, rerouteTicket, routingFacts, withFullAccess } from "@/lib/server/create-ticket";
 import { slaTargetsFor } from "@/lib/server/sla-targets";
@@ -180,7 +181,9 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
     if (b.unlock === true) sets.push("metadata = metadata - 'legacy_import' - 'lock_assignment' - 'sla_exempt'");
   }
   // extendSlaHours is applied inside the transaction below, so it counts as a change here.
-  if (!sets.length && extendHours <= 0) return NextResponse.json({ error: "Nothing to update" }, { status: 400 });
+  // The next step is stored in its own statement below, so it counts as a change here too.
+  const hasNextStep = Boolean(b.nextStep && typeof b.nextStep === "object");
+  if (!sets.length && extendHours <= 0 && !hasNextStep) return NextResponse.json({ error: "Nothing to update" }, { status: 400 });
 
   try {
     let before: BeforeSnapshot | null = null;
@@ -188,7 +191,7 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
     const ticket = await withUser(auth.session.user_id, async (c) => {
       const cur = (
         await c.query(
-          "select metadata, status, priority, assignee_id, assignee_ids, department_codes, escalation_level, sla_status, created_at, resolution_summary, category, subcategory, tags, iris.sla_clock_start(created_at, metadata) as clock_start from tickets where id = $1 for update",
+          "select metadata, status, priority, assignee_id, assignee_ids, department_codes, escalation_level, sla_status, created_at, resolution_summary, category, subcategory, tags, collected_info->'_next' as next_step, iris.sla_clock_start(created_at, metadata) as clock_start from tickets where id = $1 for update",
           [id],
         )
       ).rows[0];
@@ -199,7 +202,7 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
       if (!isAdmin && cur.metadata?.lock_assignment && (b.assigneeId !== undefined || b.assigneeIds !== undefined)) {
         throw Object.assign(new Error("Imported legacy tickets can't be reassigned"), { code: "P0001" });
       }
-      if (!isAdmin && cur.metadata?.legacy_import && (b.status !== undefined || b.extendSlaHours !== undefined || b.slaStatus !== undefined)) {
+      if (!isAdmin && cur.metadata?.legacy_import && (b.status !== undefined || hasNextStep || b.extendSlaHours !== undefined || b.slaStatus !== undefined)) {
         throw Object.assign(new Error("Imported legacy tickets are closed and read-only"), { code: "P0001" });
       }
       // Information-only tickets (Hosted Class / Trainer Feedback) have no lifecycle:
@@ -213,7 +216,7 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
       if (
         infoOnly &&
         !recategorising &&
-        (b.status !== undefined || b.priority !== undefined || b.escalationLevel !== undefined ||
+        (b.status !== undefined || b.priority !== undefined || b.escalationLevel !== undefined || hasNextStep ||
           b.slaStatus !== undefined || b.extendSlaHours !== undefined || b.slaResolutionTarget !== undefined)
       ) {
         throw Object.assign(new Error("This ticket is for information only: it has no status, SLA or escalation to change"), { code: "P0001" });
@@ -274,8 +277,21 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
       }
 
       const routedBefore = await routingFacts(c, id);
-      vals.push(id);
-      await c.query(`update tickets set ${sets.join(", ")} where id = $${vals.length}`, vals);
+      if (sets.length) {
+        vals.push(id);
+        await c.query(`update tickets set ${sets.join(", ")} where id = $${vals.length}`, vals);
+      }
+
+      // Who the ticket waits on and when to check back. Finishing it clears both, so a
+      // reopened ticket doesn't come back with an old follow-up date.
+      const status = b.status ?? cur.status;
+      if (isDone(status)) {
+        if (cur.next_step) await c.query("update tickets set collected_info = collected_info - '_next' where id = $1", [id]);
+      } else if (hasNextStep) {
+        const next = cleanNextStep(b.nextStep, { by: "person", status, previous: storedNextStep({ _next: cur.next_step }) });
+        if (!next) throw Object.assign(new Error("Say who it's waiting on and what happens next"), { code: "P0001" });
+        await c.query("update tickets set collected_info = coalesce(collected_info, '{}'::jsonb) || jsonb_build_object('_next', $2::jsonb) where id = $1", [id, JSON.stringify(next)]);
+      }
 
       // An owner chosen by a person stays put when the ticket is later recategorised.
       const ownersPicked = b.assigneeId !== undefined || Array.isArray(b.assigneeIds);

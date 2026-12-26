@@ -238,6 +238,10 @@ export interface IntakeState {
   memberSnapshot?: import("./intake-details").MemberSnapshot | null;
   /** Questions the AI chose when the subcategory has no intake spec. */
   aiFields?: import("./intake-schema").AiFields | null;
+  /** The reporter said the matching open tickets are a different issue. */
+  notDuplicate?: boolean;
+  /** Added to a ticket that was already open instead of filing a new one. */
+  joined?: { id: string; ticketId: string };
   /** Department / owner the user picked over IRIS's routing. Null fields keep IRIS's pick. */
   manualRouting?: { departmentCode: string | null; ownerId: string | null } | null;
 }
