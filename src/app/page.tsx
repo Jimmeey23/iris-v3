@@ -5,7 +5,6 @@ import dynamic from "next/dynamic";
 import { AppShell } from "@/components/iris/app-shell";
 import { IntroAnimation } from "@/components/iris/intro-animation";
 import { IrisLoader } from "@/components/iris/iris-loader";
-import { SantaFlight } from "@/components/iris/santa-flight";
 import { useAppStore } from "@/lib/iris/store";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthGate } from "@/components/iris/auth-gate";
@@ -56,7 +55,6 @@ export default function Home() {
   return (
     <TooltipProvider delayDuration={200}>
       <IntroAnimation />
-      <SantaFlight />
       <AuthGate>
       <AppShell>
         {currentView === "today" && <TodayView />}

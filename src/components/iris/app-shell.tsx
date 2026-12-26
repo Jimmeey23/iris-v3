@@ -489,7 +489,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             data-tour="new-issue"
             aria-label="New issue"
             onClick={() => setCurrentView("report")}
-            className="iris-new-issue hidden sm:inline-flex items-center gap-1.5 h-8 px-3 rounded-lg whitespace-nowrap shrink-0 bg-primary text-primary-foreground text-[12px] font-medium shadow-[0_6px_16px_-8px_var(--primary)] hover:brightness-110 transition"
+            className="hidden sm:inline-flex items-center gap-1.5 h-8 px-3 rounded-lg whitespace-nowrap shrink-0 bg-primary text-primary-foreground text-[12px] font-medium shadow-[0_6px_16px_-8px_var(--primary)] hover:brightness-110 transition"
           >
             <Plus className="w-3.5 h-3.5" />
             <span className="hidden lg:inline">New issue</span>

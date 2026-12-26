@@ -60,16 +60,17 @@ export default function RootLayout({
             __html: `(function(){
               try {
                 var festive = Date.now() < ${Date.parse(FESTIVE_UNTIL)};
-                if (festive) document.documentElement.setAttribute("data-festive", "christmas");
+                if (festive) {
+                  document.documentElement.setAttribute("data-festive", "christmas");
+                  var l = document.createElement("link");
+                  l.rel = "preload"; l.as = "image"; l.href = matchMedia("(prefers-reduced-motion: reduce)").matches ? "/festive/team-still.webp" : "/festive/team.webp";
+                  document.head.appendChild(l);
+                }
                 var accents = ["blue","indigo","purple","pink","red","orange","green","mint","teal","cyan","violet","emerald","rose","amber"];
                 var pinned = "";
                 try { pinned = localStorage.getItem("__irisAccentPinned") || ""; } catch (e) {}
                 if (pinned && accents.indexOf(pinned) !== -1) {
                   document.documentElement.setAttribute("data-accent", pinned);
-                  return;
-                }
-                if (festive) {
-                  document.documentElement.setAttribute("data-accent", "christmas");
                   return;
                 }
                 var prev = "";
