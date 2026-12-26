@@ -4,7 +4,7 @@ import * as React from "react";
 import { useAppStore, AIMessage, type AgentTicketDraft, type IntakeState } from "@/lib/iris/store";
 import { MomenceSearchField } from "@/components/iris/momence-search-field";
 import { cn } from "@/lib/utils";
-import { generateId, getInitials } from "@/lib/iris/utils";
+import { generateId } from "@/lib/iris/utils";
 import {
   Sparkles,
   Cpu,
@@ -29,7 +29,6 @@ import {
   Hash,
   Check,
 } from "lucide-react";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { IrisAvatar } from "@/components/iris/iris-avatar";
 import { Button } from "@/components/ui/button";
 import { DuplicatePrompt, joinTicket, useDuplicates } from "@/components/iris/duplicate-prompt";
@@ -90,44 +89,66 @@ export function MessageBubble({
   }
 
   return (
-    <div id={`msg-${message.id}`} className={cn("group flex gap-2.5 iris-fade-in-up", isUser && "flex-row-reverse")}>
-      {isUser ? (
-        <Avatar className="w-7 h-7 shrink-0 mt-0.5">
-          <AvatarFallback className="bg-muted text-muted-foreground text-[10px] font-semibold">
-            {getInitials(useAppStore.getState().currentUser.name || "You")}
-          </AvatarFallback>
-        </Avatar>
-      ) : (
-        <IrisAvatar size={30} className="mt-0.5" />
-      )}
+    <div id={`msg-${message.id}`} className={cn("group flex gap-3 iris-fade-in-up", isUser && "flex-row-reverse")}>
+      {!isUser && <IrisAvatar size={28} className="mt-0.5 shrink-0" />}
 
       <div className={cn("flex-1 min-w-0", isUser && "flex flex-col items-end")}>
-        {/* Header */}
-        <div className="flex items-baseline gap-2 mb-1">
-          <span className="text-[11px] font-semibold">{isUser ? "You" : "IRIS"}</span>
+        {/* Content bubble */}
+        <div
+          className={cn(
+            "max-w-full",
+            isUser
+              ? "sm:max-w-[80%] rounded-[18px] rounded-br-md bg-primary/12 px-4 py-2.5"
+              : variant === "ticket" || variant === "draft" || variant === "intake"
+              ? "rounded-2xl bg-card border border-border overflow-hidden"
+              : variant === "error"
+              ? "rounded-xl bg-rose-500/8 px-3.5 py-2.5 text-rose-700 dark:text-rose-300"
+              : variant === "info"
+              ? "pt-1 text-muted-foreground"
+              : "pt-1"
+          )}
+        >
+          {variant === "intake" && message.intake ? (
+            <div>
+              {message.content && (
+                <div className="px-4 pt-3 text-[13px] leading-relaxed whitespace-pre-line">{renderRichContent(message.content)}</div>
+              )}
+              <IntakeCard messageId={message.id} state={message.intake} created={message.createdTicket} onCreate={onIntakeCreate!} onSubmit={onIntakeSubmit!} onAskAi={onIntakeAskAi!} />
+            </div>
+          ) : variant === "draft" && message.ticketDraft ? (
+            <AgentDraftCard messageId={message.id} draft={message.ticketDraft} created={message.createdTicket} discarded={message.discarded} superseded={message.superseded} intakeMessageId={message.intakeMessageId} />
+          ) : (
+            <div className={cn("leading-relaxed whitespace-pre-line text-pretty break-words", message.welcome ? "text-[17px] tracking-tight" : "text-[14px]")}>
+              {renderRichContent(message.content)}
+            </div>
+          )}
+        </div>
+
+        {/* Under the message: quiet until pointed at, always there on the latest reply and on touch */}
+        {!message.welcome && <div className={cn("mt-1 flex items-center gap-1.5 min-h-6 transition-opacity", isUser ? "justify-end" : "-ml-0.5", !(isLast && !isUser) && !copyMenuOpen && !message.askAi && "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100")}>
           {!isUser && message.variant !== "error" && message.variant !== "info" && !message.welcome && <SourceBadge source={message.source ?? "rules"} rule={message.rule} />}
           {!isUser && message.askAi && (
             <button
               type="button"
               onClick={() => window.dispatchEvent(new CustomEvent("iris:ask-ai", { detail: message.askAi }))}
-              className="inline-flex items-center gap-0.5 px-1.5 py-px rounded-full text-[9px] font-medium text-violet-600 dark:text-violet-400 hover:bg-violet-500/10"
+              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[11px] font-medium text-primary hover:bg-primary/10"
               title="Not what you needed? Ask the AI agent the same question (uses tokens)"
             >
               <Sparkles className="w-2.5 h-2.5" />Ask AI instead
             </button>
           )}
-          <span className="text-[9px] text-muted-foreground tabular-nums">
+          <span className="text-[10.5px] text-muted-foreground tabular-nums px-0.5">
             {new Date(message.timestamp).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true })}
           </span>
 
           {isUser && onEdit && !message.content.startsWith("Sent ") && (
-            <button type="button" className="iris-msg-action-btn" onClick={() => onEdit(message.content)} title="Put this back in the box to change and send again">
-              <Edit2 className="w-2.5 h-2.5" /> Edit
+            <button type="button" aria-label="Edit message" className="iris-msg-action-btn" onClick={() => onEdit(message.content)} title="Put this back in the box to change and send again">
+              <Edit2 className="w-3 h-3" />
             </button>
           )}
           {message.retry && onRetry && isLast && (
             <button type="button" className="iris-msg-action-btn" onClick={() => onRetry(message)}>
-              <RotateCcw className="w-2.5 h-2.5" /> Try again
+              <RotateCcw className="w-3 h-3" /> Try again
             </button>
           )}
 
@@ -138,6 +159,7 @@ export function MessageBubble({
                 <button
                   type="button"
                   aria-label="Copy message"
+                  title="Copy"
                   className={cn(
                     "iris-msg-action-btn transition-opacity",
                     copyState === "ok" && "opacity-100",
@@ -149,7 +171,7 @@ export function MessageBubble({
                   ) : copyState === "err" ? (
                     <><AlertTriangle className="w-2.5 h-2.5" /> Failed</>
                   ) : (
-                    <><Copy className="w-2.5 h-2.5" /> Copy</>
+                    <Copy className="w-3 h-3" />
                   )}
                 </button>
               </DropdownMenuTrigger>
@@ -177,42 +199,7 @@ export function MessageBubble({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-        </div>
-
-        {/* Content bubble */}
-        <div
-          className={cn(
-            "max-w-full rounded-xl px-3.5 py-2.5",
-            isUser
-              ? "bg-primary text-primary-foreground rounded-tr-sm"
-              : variant === "info"
-              ? "bg-muted/50 border border-border rounded-tl-sm"
-              : variant === "question"
-              ? "bg-card border border-border rounded-tl-sm"
-              : variant === "investigation"
-              ? "bg-muted/50 border border-border rounded-tl-sm"
-              : variant === "ticket" || variant === "draft" || variant === "intake"
-              ? "bg-card border border-border rounded-tl-sm p-0 overflow-hidden"
-              : variant === "error"
-              ? "bg-rose-500/5 border border-rose-500/30 text-rose-700 dark:text-rose-300 rounded-tl-sm"
-              : "bg-card border border-border rounded-tl-sm"
-          )}
-        >
-          {variant === "intake" && message.intake ? (
-            <div>
-              {message.content && (
-                <div className="px-4 pt-3 text-[13px] leading-relaxed whitespace-pre-line">{renderRichContent(message.content)}</div>
-              )}
-              <IntakeCard messageId={message.id} state={message.intake} created={message.createdTicket} onCreate={onIntakeCreate!} onSubmit={onIntakeSubmit!} onAskAi={onIntakeAskAi!} />
-            </div>
-          ) : variant === "draft" && message.ticketDraft ? (
-            <AgentDraftCard messageId={message.id} draft={message.ticketDraft} created={message.createdTicket} discarded={message.discarded} superseded={message.superseded} intakeMessageId={message.intakeMessageId} />
-          ) : (
-            <div className="text-[13px] leading-relaxed whitespace-pre-line">
-              {renderRichContent(message.content)}
-            </div>
-          )}
-        </div>
+        </div>}
 
         {/* Agent activity - compact inline indicator */}
         {message.agentActivity && (

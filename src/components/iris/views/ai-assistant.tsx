@@ -13,7 +13,8 @@ import {
   Trash2,
   AlertTriangle,
   Lightbulb,
-  Plus,
+  SquarePen,
+  ArrowUp,
   ArrowDown,
   Square,
   Slash,
@@ -21,7 +22,6 @@ import {
   FileText,
   Download,
   Copy,
-  ChevronDown,
   Printer,
   FileJson,
   FileSpreadsheet,
@@ -84,6 +84,13 @@ function looksLikeQuestion(text: string) {
     /^(why|how (many|often|come|do|does|to|can|should|would|long)|what (do|should|can) (i|we)|has |have |did |does |is there|are there|was there|what (happened|is the status|caused)|who (handled|resolved)|can you (check|investigate|find|look into|compare|summari)|investigate|analy[sz]e|compare|summari[sz]e|any (similar|previous|past))/.test(t) ||
     (/\?$/.test(t) && t.split(/\s+/).length > 3 && /\b(before|again|similar|history|pattern|trend|usually|recurring|last time)\b/.test(t))
   );
+}
+
+const ICON_BUTTON = "inline-flex items-center justify-center w-8 h-8 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-35 disabled:pointer-events-none transition-colors";
+const FORMAT_ICONS = { txt: Hash, md: FileText, json: FileJson, csv: FileSpreadsheet, html: Printer } as const;
+function FormatIcon({ format }: { format: ExportFormat }) {
+  const Icon = FORMAT_ICONS[format];
+  return <Icon className="w-3.5 h-3.5 text-muted-foreground" />;
 }
 
 export function AIAssistantView() {
@@ -587,6 +594,31 @@ export function AIAssistantView() {
     starters.shuffle();
     inputRef.current?.focus();
   };
+  /** Throws this chat away (New chat keeps it), with a few seconds to change your mind. */
+  const clearChat = () => {
+    const before = useAppStore.getState();
+    const { aiMessages: messages, aiTranscript: transcript, pendingFiles: files } = before;
+    const who = before.currentUser.userId;
+    dropTurn();
+    clearAIChat();
+    setConversationState(createInitialState());
+    setInput("");
+    addWelcome();
+    starters.shuffle();
+    toast("Chat cleared", {
+      duration: 8000,
+      action: {
+        label: "Undo",
+        onClick: () => {
+          if (useAppStore.getState().currentUser.userId !== who) return; // someone else has signed in
+          dropTurn();
+          archiveChat();
+          useAppStore.getState().restoreChat(messages, transcript as never[]);
+          setPendingFiles(files);
+        },
+      },
+    });
+  };
   const [recents, setRecents] = React.useState<RecentChat[]>([]);
 
   // Notes written from ticket data on this device: instant, no tokens.
@@ -677,29 +709,13 @@ export function AIAssistantView() {
     <div className="flex h-full overflow-hidden">
       {/* Main Chat Area */}
       <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden">
-        {/* Chat Header */}
-        <div className="h-12 border-b border-border flex items-center px-3 sm:px-5 gap-2 sm:gap-3 shrink-0 bg-background min-w-0">
-          <div className="relative shrink-0">
-            <IrisAvatar size={34} className="shadow-[0_4px_14px_-4px_var(--primary)]" />
-            <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-background" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="text-[13px] font-semibold flex items-center gap-2 whitespace-nowrap">
-              IRIS Assistant
-              <span className="hidden sm:flex text-[10px] font-medium text-muted-foreground items-center gap-1">
-                <span className="iris-live-dot" />
-                Online
-              </span>
-            </div>
-            <div className="text-[10px] text-muted-foreground truncate">
-              Claude · live Momence & ticket data
-            </div>
-          </div>
+        {/* Chat header */}
+        <div className="h-12 flex items-center px-3 sm:px-5 gap-2.5 shrink-0 min-w-0">
+          <h1 className="flex-1 min-w-0 truncate text-[13.5px] font-semibold tracking-tight">IRIS Assistant</h1>
+          <div className="flex items-center gap-0.5">
           <DropdownMenu onOpenChange={(open) => { if (open) setRecents(recentChats()); }}>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" aria-label="Recent chats" className="h-8 px-2 text-[12px] shrink-0">
-                <HistoryIcon className="w-3.5 h-3.5 sm:mr-1" /><span className="hidden sm:inline">Recent</span>
-              </Button>
+              <button type="button" aria-label="Recent chats" title="Recent chats" className={ICON_BUTTON}><HistoryIcon className="w-4 h-4" /></button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-72">
               <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">Earlier chats in this tab. Cleared when you sign out.</DropdownMenuLabel>
@@ -721,86 +737,41 @@ export function AIAssistantView() {
               )}
             </DropdownMenuContent>
           </DropdownMenu>
-          {/* Copy chat - dropdown with multiple formats */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="hidden sm:inline-flex h-8 px-2 text-[11px] shrink-0" disabled={aiMessages.length === 0}>
-                {copyStatus === "ok" ? (
-                  <><Check className="w-3 h-3 mr-1 text-emerald-500" /> Copied</>
-                ) : copyStatus === "err" ? (
-                  <><AlertTriangle className="w-3 h-3 mr-1 text-amber-500" /> Failed</>
-                ) : (
-                  <><Copy className="w-3 h-3 sm:mr-1" /> <span className="hidden sm:inline">Copy</span> <ChevronDown className="w-2.5 h-2.5 ml-0.5 opacity-60" /></>
-                )}
-              </Button>
+              <button type="button" aria-label="Copy or download chat" title="Copy or download" className={ICON_BUTTON} disabled={fresh}>
+                {copyStatus === "ok" ? <Check className="w-4 h-4 text-emerald-500" /> : copyStatus === "err" ? <AlertTriangle className="w-4 h-4 text-amber-500" /> : <Download className="w-4 h-4" />}
+              </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-64">
-              <DropdownMenuLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">
-                Copy chat to clipboard
-              </DropdownMenuLabel>
-              <DropdownMenuSeparator />
+            <DropdownMenuContent align="end" className="w-56">
+              <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">Copy chat as</DropdownMenuLabel>
               {EXPORT_FORMATS.filter((f) => f.value !== "html").map((f) => (
-                <DropdownMenuItem
-                  key={f.value}
-                  onClick={() => handleCopyChat(f.value)}
-                  className="text-[12px] flex items-start gap-2 py-2"
-                >
-                  {f.value === "txt" && <Hash className="w-3 h-3 mt-0.5 text-muted-foreground" />}
-                  {f.value === "md" && <FileText className="w-3 h-3 mt-0.5 text-muted-foreground" />}
-                  {f.value === "json" && <FileJson className="w-3 h-3 mt-0.5 text-muted-foreground" />}
-                  {f.value === "csv" && <FileSpreadsheet className="w-3 h-3 mt-0.5 text-muted-foreground" />}
-                  <div className="flex-1 min-w-0">
-                    <div className="font-medium">{f.label}</div>
-                    <div className="text-[10px] text-muted-foreground">{f.description}</div>
-                  </div>
+                <DropdownMenuItem key={f.value} onClick={() => handleCopyChat(f.value)} className="text-[12.5px]">
+                  <FormatIcon format={f.value} />{f.label}
                 </DropdownMenuItem>
               ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-
-          {/* Export chat - dropdown with multiple formats (download / print) */}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="hidden sm:inline-flex h-8 px-2 text-[11px] shrink-0" disabled={aiMessages.length === 0}>
-                <Download className="w-3 h-3 sm:mr-1" /> <span className="hidden sm:inline">Export</span> <ChevronDown className="w-2.5 h-2.5 ml-0.5 opacity-60" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-64">
-              <DropdownMenuLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">
-                Export chat as file
-              </DropdownMenuLabel>
               <DropdownMenuSeparator />
+              <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">Download as</DropdownMenuLabel>
               {EXPORT_FORMATS.map((f) => (
-                <DropdownMenuItem
-                  key={f.value}
-                  onClick={() => handleExportChat(f.value)}
-                  className="text-[12px] flex items-start gap-2 py-2"
-                >
-                  {f.value === "txt" && <Hash className="w-3 h-3 mt-0.5 text-muted-foreground" />}
-                  {f.value === "md" && <FileText className="w-3 h-3 mt-0.5 text-muted-foreground" />}
-                  {f.value === "json" && <FileJson className="w-3 h-3 mt-0.5 text-muted-foreground" />}
-                  {f.value === "html" && <Printer className="w-3 h-3 mt-0.5 text-muted-foreground" />}
-                  {f.value === "csv" && <FileSpreadsheet className="w-3 h-3 mt-0.5 text-muted-foreground" />}
-                  <div className="flex-1 min-w-0">
-                    <div className="font-medium">{f.label}</div>
-                    <div className="text-[10px] text-muted-foreground">{f.description}</div>
-                  </div>
+                <DropdownMenuItem key={f.value} onClick={() => handleExportChat(f.value)} className="text-[12.5px]">
+                  <FormatIcon format={f.value} />{f.label}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
-
-          <Button variant="outline" size="sm" aria-label="New chat" className="h-8 px-2.5 shrink-0 text-[12px]" onClick={newChat} disabled={fresh}>
-            <Plus className="w-3.5 h-3.5 sm:mr-1" /><span className="hidden sm:inline">New chat</span>
-          </Button>
+          <button type="button" aria-label="Clear chat" title="Clear chat" className={cn(ICON_BUTTON, "hover:text-rose-600 hover:bg-rose-500/10")} onClick={clearChat} disabled={fresh}>
+            <Trash2 className="w-4 h-4" />
+          </button>
+          <button type="button" aria-label="New chat" title="New chat (this one stays under Recent)" className={ICON_BUTTON} onClick={newChat} disabled={fresh}>
+            <SquarePen className="w-4 h-4" />
+          </button>
+          </div>
         </div>
-
-        {/* Context Bar - highlights fields as they're identified */}
 
         {/* Messages */}
         <div className="relative flex-1 min-h-0">
         <div ref={scrollRef} onScroll={onScroll} className="h-full overflow-y-auto">
-          <div className="max-w-5xl mx-auto px-5 py-5 space-y-3">
+          <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-4 pb-2 space-y-2.5">
             {aiMessages.map((msg, idx) => (
               <MessageBubble
                 key={msg.id}
@@ -816,7 +787,7 @@ export function AIAssistantView() {
               />
             ))}
             {fresh && starters.list.length > 0 && (
-              <div className="pl-10" {...starters.hold}>
+              <div className="sm:pl-10 pt-2" {...starters.hold}>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {starters.list.slice(0, 4).map((s) => <StarterButton key={s.id} starter={s} onPick={runStarter} />)}
                 </div>
@@ -836,8 +807,8 @@ export function AIAssistantView() {
         </div>
 
         {/* Input */}
-        <div className="border-t border-border bg-background p-4 shrink-0">
-          <div className="max-w-5xl mx-auto">
+        <div className="px-3 sm:px-6 pb-3 sm:pb-4 pt-1 shrink-0">
+          <div className="max-w-4xl mx-auto">
             {/* Momence hint - shown when the latest question expects a Momence
                 search. Encourages the user to use the search field above
                 instead of typing free-text into the regular input. */}
@@ -863,20 +834,20 @@ export function AIAssistantView() {
                 {starters.list.slice(0, 4).map((s) => <StarterButton key={s.id} compact starter={s} onPick={runStarter} />)}
               </div>
             )}
-            <ContextBar state={conversationState} draft={input} intake={[...aiMessages].reverse().find((m) => m.intake && !m.intake.done)?.intake} />
-            {pendingFiles.length > 0 && (
-              <div className="mb-2 flex items-center gap-2 flex-wrap">
-                <FileChips files={pendingFiles} onRemove={(i) => setPendingFiles(pendingFiles.filter((_, x) => x !== i))} />
-                <span className="text-[11px] text-muted-foreground">Send it as is, or add a line. It&apos;s attached to the ticket too.</span>
-              </div>
-            )}
             <div
               data-tour="ai-input"
               onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
               onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); void picker.add(e.dataTransfer.files); } }}
-              className="relative p-1.5 bg-card border border-border rounded-xl focus-within:border-primary/40 transition-colors">
+              className="iris-composer relative rounded-[20px] border border-border bg-card p-2">
               {picker.input}
               {cmdOpen && <CommandMenu items={commands} active={Math.min(cmdAt, Math.max(0, commands.length - 1))} onHover={setCmdAt} onPick={runCommand} />}
+              <ContextBar state={conversationState} draft={input} intake={[...aiMessages].reverse().find((m) => m.intake && !m.intake.done)?.intake} />
+            {pendingFiles.length > 0 && (
+              <div className="px-2 pt-1 pb-1.5 flex items-center gap-2 flex-wrap">
+                <FileChips files={pendingFiles} onRemove={(i) => setPendingFiles(pendingFiles.filter((_, x) => x !== i))} />
+                <span className="text-[11px] text-muted-foreground">Send it as is, or add a line. It&apos;s attached to the ticket too.</span>
+              </div>
+            )}
               <textarea
                 ref={inputRef}
                 aria-label="Message IRIS"
@@ -916,14 +887,14 @@ export function AIAssistantView() {
                     : "What happened? Type, speak, paste, or add a photo"
                 }
                 rows={1}
-                className="block w-full resize-none bg-transparent border-0 !outline-none !shadow-none text-[13.5px] leading-relaxed py-1.5 px-2 placeholder:text-muted-foreground placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis"
+                className="block w-full resize-none bg-transparent border-0 !outline-none !shadow-none text-[14px] leading-relaxed py-1.5 px-2.5 placeholder:text-muted-foreground placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis"
                 style={{ minHeight: "34px" }}
               />
-              <div className="flex items-center gap-1 mt-0.5">
-              <Button variant="ghost" size="icon" type="button" className="h-8 w-8 shrink-0 rounded-lg" aria-label="Attach a photo, PDF or video" title="Attach a photo, PDF or video" onClick={picker.open}>
+              <div className="flex items-center gap-0.5 mt-1">
+              <Button variant="ghost" size="icon" type="button" className="h-8 w-8 shrink-0 rounded-full text-muted-foreground" aria-label="Attach a photo, PDF or video" title="Attach a photo, PDF or video" onClick={picker.open}>
                 <Paperclip className="w-3.5 h-3.5" />
               </Button>
-              <Button variant="ghost" size="icon" type="button" className="h-8 w-8 shrink-0 rounded-lg" aria-label="Shortcuts" title="Shortcuts (type /)" onClick={() => { setCmdClosed(false); fillInput(cmdOpen ? "" : "/"); }}>
+              <Button variant="ghost" size="icon" type="button" className="h-8 w-8 shrink-0 rounded-full text-muted-foreground" aria-label="Shortcuts" title="Shortcuts (type /)" onClick={() => { setCmdClosed(false); fillInput(cmdOpen ? "" : "/"); }}>
                 <Slash className="w-3.5 h-3.5" />
               </Button>
               <ModePicker />
@@ -935,19 +906,19 @@ export function AIAssistantView() {
                 type="button"
                 title={dictation.listening ? "Stop voice typing" : "Speak your issue"}
                 aria-pressed={dictation.listening}
-                className={cn("h-8 w-8 shrink-0 rounded-lg", dictation.listening && "bg-red-500/15 text-red-600 animate-pulse")}
+                className={cn("h-8 w-8 shrink-0 rounded-full text-muted-foreground", dictation.listening && "bg-red-500/15 text-red-600 animate-pulse")}
                 onClick={() => (dictation.listening ? dictation.stop() : dictation.start(input))}
                 disabled={isProcessing}
               >
                 <Mic className="w-3.5 h-3.5" />
               </Button>
               {canStop ? (
-                <Button size="icon" variant="outline" className="h-8 w-8 shrink-0 rounded-lg" onClick={() => turnRef.current?.abort()} aria-label="Stop" title="Stop">
+                <Button size="icon" variant="outline" className="ml-1 h-8 w-8 shrink-0 rounded-full" onClick={() => turnRef.current?.abort()} aria-label="Stop" title="Stop">
                   <Square className="w-3 h-3 fill-current" />
                 </Button>
               ) : (
-                <Button size="icon" className="h-8 w-8 shrink-0 rounded-lg" onClick={() => handleSend(input)} aria-label="Send" title="Send (Enter)" disabled={(!input.trim() && !pendingFiles.length) || isProcessing}>
-                  {isProcessing ? <IrisLoader size="sm" /> : <Send className="w-3.5 h-3.5" />}
+                <Button size="icon" className="ml-1 h-8 w-8 shrink-0 rounded-full disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100" onClick={() => handleSend(input)} aria-label="Send" title="Send (Enter)" disabled={(!input.trim() && !pendingFiles.length) || isProcessing}>
+                  {isProcessing ? <IrisLoader size="sm" /> : <ArrowUp className="w-4 h-4" strokeWidth={2.4} />}
                 </Button>
               )}
               </div>
@@ -968,14 +939,9 @@ export function AIAssistantView() {
 
 function ThinkingIndicator() {
   return (
-    <div className="flex gap-2.5 iris-fade-in">
-      <IrisAvatar size={30} thinking />
-      <div className="flex flex-col gap-1">
-        <span className="text-[11px] font-semibold">IRIS</span>
-        <div className="bg-card border border-border rounded-xl rounded-tl-sm px-3.5 py-3">
-          <IrisLoader size="sm" label="Investigating" />
-        </div>
-      </div>
+    <div className="flex items-center gap-3 iris-fade-in" role="status">
+      <IrisAvatar size={28} thinking />
+      <IrisLoader size="sm" label="Looking into it" />
     </div>
   );
 }

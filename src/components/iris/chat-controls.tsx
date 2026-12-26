@@ -17,7 +17,7 @@ const MODES: Array<{ id: ChatMode; label: string; hint: string; icon: typeof Wan
   { id: "ask", label: "Ask", hint: "Always answer, never open a form", icon: MessageCircleQuestion },
 ];
 const pill = (on: boolean) =>
-  cn("inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-medium transition-colors min-w-0", on ? "bg-primary/12 text-primary hover:bg-primary/20" : "text-muted-foreground hover:text-foreground hover:bg-muted");
+  cn("inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full text-[12px] font-medium transition-colors min-w-0", on ? "bg-primary/12 text-primary hover:bg-primary/20" : "text-muted-foreground hover:text-foreground hover:bg-muted");
 
 export function ModePicker() {
   const mode = useAppStore((s) => s.chatMode);

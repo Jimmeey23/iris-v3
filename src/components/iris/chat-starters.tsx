@@ -112,8 +112,8 @@ export function StarterButton({ starter, onPick, compact }: { starter: Starter; 
       className={cn(
         "iris-fade-in group flex items-center gap-2 min-w-0 text-left font-medium transition-colors focus-visible:outline-2 focus-visible:outline-primary",
         compact
-          ? "shrink-0 max-w-[260px] h-8 px-3 rounded-full border border-border bg-card text-[12px] hover:border-primary/50 hover:bg-accent"
-          : "w-full min-h-11 px-3 py-2 rounded-lg border border-border bg-card text-[12.5px] hover:border-primary/50 hover:bg-accent",
+          ? "shrink-0 max-w-[260px] h-7 px-2.5 rounded-full border border-border/70 text-[11.5px] text-muted-foreground hover:text-foreground hover:border-primary/40"
+          : "w-full min-h-10 px-3 py-2 rounded-xl border border-border/70 text-[12.5px] hover:border-primary/40 hover:bg-muted/60",
       )}
     >
       <Icon className="w-3.5 h-3.5 shrink-0 text-primary" />
