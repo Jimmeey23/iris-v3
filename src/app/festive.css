@@ -12,15 +12,19 @@
 [data-festive] .iris-sidebar-logo { height: 108px; align-items: flex-end; padding: 0 8px 11px 34px; }
 [data-festive] .iris-sidebar-logo .iris-logo { width: 46px; height: 46px; }
 [data-festive] .iris-sidebar-logo > div:last-child:not(:first-child) { margin-bottom: 5px; }
-[data-festive] .iris-sidebar-logo:has(> div:only-child) { height: 80px; padding: 0 0 11px 22px; }
+[data-festive] .iris-sidebar-logo:has(> div:only-child) { height: 108px; padding: 0 0 11px 22px; }
 [data-festive] .iris-sidebar-logo:has(> div:only-child) .iris-logo { width: 32px; height: 32px; }
 .xmas-title .iris-logo { margin-top: 44px; }
 
-/* Fairy lights along the top bar: two renders of the same string, with different bulbs lit */
-[data-festive] .iris-app-header { position: relative; }
-[data-festive] .iris-app-header::before, [data-festive] .iris-app-header::after { content: ""; position: absolute; inset: -4px 0 auto; height: 24px; pointer-events: none; background: url("/festive/lights-a.webp") repeat-x 0 0 / 128px 24px; }
-[data-festive] .iris-app-header::after { background-image: url("/festive/lights-b.webp"); animation: xmas-twinkle 2.4s ease-in-out infinite; }
-@keyframes xmas-twinkle { 0%, 40% { opacity: 0; } 50%, 90% { opacity: 1; } 100% { opacity: 0; } }
+/* Top bar: snowy pine, berries and candy canes along the top, with snow drifting down from it.
+ * The bar is as tall as the logo row so their lower edges line up. */
+[data-festive] .iris-app-header { --garland: 72px; position: relative; height: 108px; padding-top: 44px; }
+[data-festive] .iris-app-header::before, [data-festive] .iris-app-header::after { content: ""; position: absolute; inset: 0 0 auto; z-index: -1; pointer-events: none; }
+[data-festive] .iris-app-header::before { height: var(--garland); background: url("/festive/garland.webp") repeat-x 0 0 / auto 100%; filter: drop-shadow(0 3px 3px rgba(16, 30, 54, .22)); }
+[data-festive] .iris-app-header::after { top: 22px; height: 132px; --flakes: url("/festive/flakes-light.svg"); background: var(--flakes) 0 0 / 240px, var(--flakes) 90px 0 / 170px; mask-image: linear-gradient(#000 45%, transparent 92%); animation: xmas-snowfall 16s linear infinite; }
+[data-festive].dark .iris-app-header::after { --flakes: url("/festive/flakes-dark.svg"); opacity: .7; }
+@keyframes xmas-snowfall { to { background-position: -48px 240px, 124px 340px; } }
+@media (max-width: 639px) { [data-festive] .iris-app-header { --garland: 54px; height: 92px; padding-top: 32px; } }
 
 /* The scene: accent-coloured northern lights over a moonlit village */
 .xmas-scene { display: none; }
