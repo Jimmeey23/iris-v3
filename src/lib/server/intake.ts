@@ -33,6 +33,14 @@ export type Extracted = {
   wholeClassAffected?: boolean;
 };
 
+const CONDUCT = "(rude|shout|yell|scream|attitude|(mis)?behav|misconduct|unprofessional|disrespect|insult|humiliat|dismissive|aggressive|inappropriate|body.?sham)";
+const BAD_CONDUCT = new RegExp(`\\b${CONDUCT}`, "i");
+/** "trainer misbehaviour", "rude trainer"; not "trainer said a member was rude". */
+const TRAINER_CONDUCT = new RegExp(
+  `\\b(trainer|instructor|coach)(?:e?s)?(?!.{0,40}\\b(member|client|guest)s?\\b.{0,20}\\b${CONDUCT})\\b.*\\b${CONDUCT}|\\b${CONDUCT}\\w*\\s+((by|from|of)\\s+)?((the|a|our|my)\\s+)?(trainer|instructor|coach)\\b`,
+  "i",
+);
+
 // ── Keyword rules (checked in order; first matches win) ───────────────────────
 const RULES: Array<{ re: RegExp; category: string; subcategory: string; weight?: number }> = [
   { re: /\b(a\/?cs?|air ?con(dition(er|ers|ing))?|aircon|hvac|not cool(ing)?|cooling|too (hot|warm)|warm air)\b/i, category: "Repair and Maintenance", subcategory: "AC & Ventilation Repairs" },
@@ -70,7 +78,9 @@ const RULES: Array<{ re: RegExp; category: string; subcategory: string; weight?:
   { re: /\b(more classes|add(itional)? (a )?class|new slot|extra class)/i, category: "Scheduling", subcategory: "Additional Classes" },
   { re: /\b(timing|time change|reschedul|moved the class|class time)/i, category: "Scheduling", subcategory: "Time Change" },
   { re: /\b(trainer|instructor|coach)\b.*\b(late|didn'?t (show|turn up)|no-?show|absent)|\b(late|no-?show)\b.*\b(trainer|instructor)/i, category: "Trainer Feedback", subcategory: "Trainer Punctuality Issues" },
-  { re: /\b(trainer|instructor|coach)\b.*\b(rude|shout|yell|attitude|behaviou?r|unprofessional)/i, category: "Trainer Feedback", subcategory: "Trainer Behaviour" },
+  { re: TRAINER_CONDUCT, category: "Trainer Feedback", subcategory: "Trainer Behaviour" },
+  // Physical or sexual misconduct is a safety report whoever did it, never information-only feedback.
+  { re: /\b(touch|grop|molest|kiss|grab)\w*\b.{0,40}\b(inappropriate|without (her|his|their) consent|private part)|\binappropriate(ly)?\b.{0,20}\b(touch|contact|message|comment)|\b(sexual|molest|grop)\w*/i, category: "Safety and Security", subcategory: "Client Harassment Reports", weight: 8 },
   { re: /\b(hands-?on adjust|adjusted (me|her|him)|touch(ed)? (me|her|him)|physical adjust)/i, category: "Trainer Feedback", subcategory: "Hands-on Adjustments" },
   { re: /\b(too (fast|slow|intense|easy|hard)|intensity|pace|pacing)\b/i, category: "Class Experience", subcategory: "Class Flow and Pacing" },
   { re: /\b(modifications?|modify|injury-?friendly|pregnan(t|cy)|prenatal|bad knee|knee (pain|issue|problem|injury)|back pain)\b/i, category: "Class Experience", subcategory: "Modifications in Routine" },
@@ -169,7 +179,7 @@ export async function classify(db: PoolClient, rawText: string, trainerNamed = f
   // A named trainer plus lateness/absence is a punctuality issue even without the word "trainer".
   if (trainerNamed && /\b(late|no-?show|didn'?t (show|come|turn up)|absent|missed (the )?class)/i.test(text)) {
     add("Trainer Feedback", "Trainer Punctuality Issues", 4, "keywords");
-  } else if (trainerNamed && /\b(rude|shout|yell|attitude|unprofessional)/i.test(text)) {
+  } else if (trainerNamed && BAD_CONDUCT.test(text)) {
     add("Trainer Feedback", "Trainer Behaviour", 4, "keywords");
   }
 

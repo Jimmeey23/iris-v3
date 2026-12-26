@@ -85,7 +85,8 @@ export function ReportView() {
     setReading(true);
     try {
       const r = await api<ClassifyResponse>("/api/intake/classify", { method: "POST", json: { text } });
-      start(intakeFromClassify(text, r), r.aiNotice ?? null);
+      const guessed = !r.confident && r.bestGuess && r.candidates.length > 0;
+      start(intakeFromClassify(text, r), r.aiNotice ?? (guessed ? "This is a best guess. Check the type." : null));
     } catch (e) {
       // Reporting never depends on the reader: carry on by hand.
       const why = (e instanceof Error ? e.message : "IRIS couldn't read this").replace(/\.$/, "");
@@ -235,6 +236,8 @@ function Field({ label, htmlFor, required, children, note }: { label: string; ht
   );
 }
 
+const NAME_KEYS = new Set(["reportedBy", "raisedByName", "affectedMembers"]);
+
 function Confirm({ s, patch, notice, files, onFiles, preview, filing, onFile, onAddTo, onBack }: {
   s: IntakeState; patch: (p: Partial<IntakeState>) => void; notice: string | null; files: File[]; onFiles: (f: File[]) => void;
   preview: { loading: boolean; failed: boolean }; filing: boolean; onFile: () => void; onAddTo: (t: Ticket) => void; onBack: () => void;
@@ -244,7 +247,9 @@ function Confirm({ s, patch, notice, files, onFiles, preview, filing, onFile, on
   const asks = (key: string) => fields.some((f) => f.key === key);
   const missing = s.category ? essentialMissing(s) : [];
   const needs = (key: string) => missing.some((f) => f.key === key);
-  const extra = fields.filter((f) => !isSpecial(f.key));
+  // Names are what the owner misses most, so they are asked in the open, not in the folded details.
+  const people = fields.filter((f) => NAME_KEYS.has(f.key));
+  const extra = fields.filter((f) => !isSpecial(f.key) && !NAME_KEYS.has(f.key));
   const answered = extra.filter((f) => (s.details?.[f.key] ?? "").trim()).length;
   const similar = similarOpenTickets(s);
   const type = issueTypeFor(s.category, s.subcategory);
@@ -354,6 +359,14 @@ function Confirm({ s, patch, notice, files, onFiles, preview, filing, onFile, on
             </>
           )}
         </Field>
+      )}
+
+      {people.length > 0 && (
+        <div className="divide-y divide-border/50 rounded-xl border border-border px-3.5 py-1" role="group" aria-label="Who raised it">
+          {people.map((f) => (
+            <DetailRow key={f.key} field={{ ...f, required: false }} value={s.details?.[f.key] ?? ""} onChange={(v) => patch({ details: { ...(s.details ?? {}), [f.key]: v } })} />
+          ))}
+        </div>
       )}
 
       <Field label="How urgent" note={s.prioritySuggested ? "suggested by IRIS" : undefined}>

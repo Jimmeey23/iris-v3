@@ -1,31 +1,29 @@
 "use client";
 
 /**
- * Admin-only controls on a ticket: edit any field, set any status, reopen,
- * close, escalate / de-escalate, change priority, set the SLA target, unlock
- * imported tickets and delete. The server re-checks the admin role on every call.
+ * Admin-only controls on a ticket: priority, deadline, edit any field, reopen, close,
+ * unlock imported tickets and delete. Status and escalation have their own cards. The server re-checks the admin role on every call.
  */
 
 import * as React from "react";
 import { toast } from "sonner";
 import {
-  ShieldCheck, Pencil, RotateCcw, XCircle, ArrowUpCircle, ArrowDownCircle, Trash2, Unlock, CheckCircle2, Loader2,
+  Pencil, RotateCcw, XCircle, Trash2, Unlock,
 } from "lucide-react";
 import { ticketsApi } from "@/lib/iris/live-data";
 import type { Ticket } from "@/lib/iris/sample-tickets";
-import { DEPT_MAP, EMPLOYEE_MAP, STUDIO_MAP, STUDIOS, STATUS_CONFIG, type TicketStatus } from "@/lib/iris/types";
+import { DEPT_MAP, EMPLOYEE_MAP, PRIORITY_CONFIG, STUDIO_MAP, STUDIOS, type TicketStatus } from "@/lib/iris/types";
 import { CATEGORY_MAP } from "@/lib/iris/iris-constants";
 import { planReroute } from "@/lib/iris/reroute";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
-const STATUSES: TicketStatus[] = ["open", "in_progress", "awaiting_response", "escalated", "resolved", "closed"];
-// Matches the escalation ladder (L0 owner -> L3 admin).
-const MAX_ESCALATION_LEVEL = 3;
 const PRIORITIES = ["P0", "P1", "P2", "P3"] as const;
 
+const act = "h-9 text-[12.5px]";
 const sel =
   "h-8 w-full rounded-md border border-input bg-background px-2 text-[12px] focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50";
 
@@ -69,112 +67,80 @@ export function AdminTicketControls({
     }
   };
 
-  const level = ticket.escalationLevel ?? 0;
   const closed = ticket.status === "resolved" || ticket.status === "closed";
 
   return (
-    <div className="rounded-lg border border-primary/25 bg-primary/[0.04] p-3 space-y-2.5">
-      <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-primary">
-        <ShieldCheck className="w-3.5 h-3.5" /> Admin controls
-        {busy && <Loader2 className="w-3 h-3 animate-spin" />}
-      </div>
+    <div className="space-y-4">
+      {infoOnly ? (
+        <p className="text-[12px] text-muted-foreground">For information only: no status, priority, deadline or escalation.</p>
+      ) : (
+        <div className="space-y-3">
+          <div>
+            <div className="mb-1 text-[11.5px] text-muted-foreground">Priority</div>
+            <div role="group" aria-label="Priority" className="grid grid-cols-4 gap-1 rounded-lg bg-muted/60 p-1">
+              {PRIORITIES.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  aria-pressed={ticket.priority === p}
+                  title={PRIORITY_CONFIG[p].label}
+                  disabled={busy}
+                  onClick={() => ticket.priority !== p && void run({ priority: p }, `Priority: ${p}`)}
+                  className={cn(
+                    "h-7 rounded-md text-[12px] font-semibold transition-colors disabled:opacity-50",
+                    ticket.priority === p ? cn("bg-card shadow-sm", PRIORITY_CONFIG[p].text) : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {p}
+                </button>
+              ))}
+            </div>
+          </div>
+          <label className="block text-[11.5px] text-muted-foreground">
+            Fix by
+            <Input
+              type="datetime-local" className="mt-1 h-9 text-[12.5px] text-foreground" disabled={busy}
+              key={String(ticket.slaResolutionTarget ?? "")}
+              defaultValue={toLocalInput(ticket.slaResolutionTarget)}
+              onBlur={(e) => {
+                const v = e.target.value;
+                if (v === toLocalInput(ticket.slaResolutionTarget)) return;
+                run({ slaResolutionTarget: v ? new Date(v).toISOString() : null }, v ? "Deadline updated" : "Deadline cleared");
+              }}
+            />
+          </label>
+        </div>
+      )}
 
-      <div className="flex flex-wrap gap-1.5">
-        <Button size="sm" variant="outline" className="h-7 text-[11px]" disabled={busy} onClick={() => setEditing(true)}>
-          <Pencil className="w-3 h-3 mr-1" /> Edit details
-        </Button>
-        {infoOnly ? null : closed ? (
-          <Button size="sm" variant="outline" className="h-7 text-[11px]" disabled={busy} onClick={() => run({ status: "open" }, "Ticket reopened")}>
-            <RotateCcw className="w-3 h-3 mr-1" /> Reopen
-          </Button>
+      <div className="grid grid-cols-2 gap-2">
+        <Button size="sm" variant="outline" className={act} disabled={busy} onClick={() => setEditing(true)}><Pencil className="w-4 h-4" />Edit ticket</Button>
+        {!infoOnly && (closed ? (
+          <Button size="sm" variant="outline" className={act} disabled={busy} onClick={() => run({ status: "open" }, "Ticket reopened")}><RotateCcw className="w-4 h-4" />Reopen</Button>
         ) : (
-          <>
-            <Button
-              size="sm" variant="outline" className="h-7 text-[11px]" disabled={busy}
-              onClick={() =>
-                ticket.resolutionSummary
-                  ? run({ status: "resolved" }, "Ticket resolved")
-                  : toast.error("Use Mark resolved at the top of the ticket, so there's a summary of the fix.")
-              }
-            >
-              <CheckCircle2 className="w-3 h-3 mr-1" /> Resolve
-            </Button>
-            <Button size="sm" variant="outline" className="h-7 text-[11px]" disabled={busy} onClick={() =>
-              ticket.resolutionSummary || ticket.status === "resolved"
+          <Button
+            size="sm" variant="outline" className={act} disabled={busy}
+            onClick={() =>
+              ticket.resolutionSummary
                 ? run({ status: "closed" }, "Ticket closed")
                 : toast.error("Use Mark resolved at the top of the ticket, so there's a summary of the fix.")
-            }>
-              <XCircle className="w-3 h-3 mr-1" /> Close
-            </Button>
-          </>
-        )}
-        {!infoOnly && <Button
-          size="sm" variant="outline" className="h-7 text-[11px]" disabled={busy || level >= MAX_ESCALATION_LEVEL || closed}
-          onClick={() => run({ escalationLevel: level + 1, status: "escalated" }, `Escalated to level ${level + 1}`)}
-        >
-          <ArrowUpCircle className="w-3 h-3 mr-1" /> Escalate{level ? ` (L${level})` : ""}
-        </Button>}
-        {!infoOnly && level > 0 && (
-          <Button
-            size="sm" variant="outline" className="h-7 text-[11px]" disabled={busy}
-            onClick={() =>
-              run(
-                // Leaving L0 only resets the status when it is still "escalated"; a
-                // resolved or awaiting_response ticket keeps its status.
-                level === 1 && ticket.status === "escalated"
-                  ? { escalationLevel: 0, status: "in_progress" }
-                  : { escalationLevel: level - 1 },
-                "De-escalated",
-              )
             }
           >
-            <ArrowDownCircle className="w-3 h-3 mr-1" /> De-escalate
+            <XCircle className="w-4 h-4" />Close
           </Button>
+        ))}
+        {!infoOnly && ticket.status === "resolved" && (
+          <Button size="sm" variant="outline" className={act} disabled={busy} onClick={() => run({ status: "closed" }, "Ticket closed")}><XCircle className="w-4 h-4" />Close</Button>
         )}
         {(ticket.legacy || ticket.assignmentLocked) && (
-          <Button size="sm" variant="outline" className="h-7 text-[11px]" disabled={busy} onClick={() => run({ unlock: true }, "Unlocked: now a normal ticket")}>
-            <Unlock className="w-3 h-3 mr-1" /> Unlock imported ticket
-          </Button>
+          <Button size="sm" variant="outline" className={cn(act, "col-span-2")} disabled={busy} onClick={() => run({ unlock: true }, "Unlocked: now a normal ticket")}><Unlock className="w-4 h-4" />Unlock imported ticket</Button>
         )}
         <Button
-          size="sm" variant="outline" className="h-7 text-[11px] text-red-600 border-red-500/30 hover:bg-red-500/10 ml-auto"
+          size="sm" variant="ghost" className={cn(act, "col-span-2 text-red-600 hover:text-red-700 hover:bg-red-500/10 dark:text-red-400")}
           disabled={busy} onClick={() => setConfirmDelete(true)}
         >
-          <Trash2 className="w-3 h-3 mr-1" /> Delete
+          <Trash2 className="w-4 h-4" />Delete ticket
         </Button>
       </div>
-
-      {infoOnly ? (
-        <p className="text-[11px] text-muted-foreground">For information only: no status, priority, SLA or escalation.</p>
-      ) : (
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-        <label className="text-[10px] text-muted-foreground">
-          Status
-          <select className={sel} value={ticket.status} disabled={busy}
-            onChange={(e) => run({ status: e.target.value }, `Status: ${STATUS_CONFIG[e.target.value as TicketStatus]?.label ?? e.target.value}`)}>
-            {STATUSES.map((s) => <option key={s} value={s}>{STATUS_CONFIG[s]?.label ?? s}</option>)}
-          </select>
-        </label>
-        <label className="text-[10px] text-muted-foreground">
-          Priority
-          <select className={sel} value={ticket.priority} disabled={busy}
-            onChange={(e) => run({ priority: e.target.value }, `Priority: ${e.target.value}`)}>
-            {PRIORITIES.map((p) => <option key={p} value={p}>{p}</option>)}
-          </select>
-        </label>
-        <label className="text-[10px] text-muted-foreground">
-          SLA resolution target
-          <Input type="datetime-local" className="h-8 text-[12px]" disabled={busy}
-            key={String(ticket.slaResolutionTarget ?? "")}
-            defaultValue={toLocalInput(ticket.slaResolutionTarget)}
-            onBlur={(e) => {
-              const v = e.target.value;
-              if (v === toLocalInput(ticket.slaResolutionTarget)) return;
-              run({ slaResolutionTarget: v ? new Date(v).toISOString() : null }, v ? "SLA target updated" : "SLA target cleared");
-            }} />
-        </label>
-      </div>
-      )}
 
       {editing && <EditDialog ticket={ticket} onClose={() => setEditing(false)} onSave={(c) => run(c, "Ticket updated")} />}
 

@@ -17,6 +17,8 @@ const FORM_TO_P: Record<string, P> = { critical: "P0", high: "P1", medium: "P2",
 export type ClassifyResponse = {
   candidates: Array<{ category: string; subcategory: string | null; department: string | null; priority: P }>;
   confident: boolean;
+  /** Not certain, but good enough to start from. */
+  bestGuess?: boolean;
   taxonomy: IntakeTaxonomy;
   fields?: {
     studioCode?: string; area?: string; when?: string; classFormat?: string; trainerName?: string; clientName?: string;
@@ -41,7 +43,8 @@ export function blankIntake(text: string): IntakeState {
 }
 
 export function intakeFromClassify(text: string, r: ClassifyResponse): IntakeState {
-  const top = r.confident ? r.candidates[0] : undefined;
+  // A best guess the reporter can change beats sending them off to a list of categories.
+  const top = r.confident || r.bestGuess ? r.candidates[0] : undefined;
   const f = r.fields ?? {};
   return {
     ...blankIntake(text),
@@ -138,7 +141,7 @@ export function fileReport(draft: AgentTicketDraft, opts: { source: "form_intake
   // The structured answers travel with the ticket however it was approved.
   const { extras: x, ...body } = draft;
   const intake = x
-    ? { details: x.details, when: x.when, reporter: x.reporter, kbArticle: x.kbArticle, member: x.member, related: x.related.map((r) => r.ticketId) }
+    ? { details: x.details, when: x.when, reporter: x.reporter, kbArticle: x.kbArticle, member: x.member, area: x.area, classFormat: x.classFormat, trainer: x.trainer, session: x.session, related: x.related.map((r) => r.ticketId) }
     : undefined;
   return ticketsApi.create({
     ...body,
