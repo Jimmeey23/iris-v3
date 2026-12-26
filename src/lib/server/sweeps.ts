@@ -2,7 +2,10 @@ import "server-only";
 import { after } from "next/server";
 import { mainPool as pool, runAsRealWorkspace } from "./db";
 import { loadStaff } from "./trainer-owners";
-import { isAboutTrainer, trainerRouteFor } from "@/lib/iris/trainer-routing";
+import { SUBJECT_COLUMNS, SUBJECT_JOINS, loadSubject, raise, raisedNote, savePeople, type EscalationSubject } from "./oversight";
+import { sendReminders } from "./accountability-sweep";
+import { latePlan } from "@/lib/iris/accountability";
+import type { BusinessHoursMap } from "@/lib/iris/sla-calculator";
 import { notifyTicketEventNow } from "./notify";
 import { deliverPending } from "./outbox";
 import { sendWeeklyDigests } from "./weekly-digest";
@@ -136,6 +139,7 @@ async function dueWork(): Promise<{ ran: SweepJob[] }> {
       await runSlaSweep();
       // Ordered so anything the sweep queues is already in the outbox before the drain.
       await applyEscalations();
+      await sendReminders();
     })
   )
     ran.push("sla");
@@ -178,8 +182,8 @@ export type SlaSweepResult = { breached: { id: string; target: string }[]; atRis
 
 /**
  * Marks open tickets at_risk (75% of the resolution window elapsed) or breached (target
- * passed) and notifies once per transition; the notification dedupe key includes the SLA
- * target, so a re-run never re-sends. Same SQL as the pre-port cron route - moved here so
+ * passed) and tells the owner once when it goes late; the dedupe key includes the SLA
+ * target, so a re-run never re-sends. Reminders before the deadline: accountability-sweep. Same SQL as the pre-port cron route - moved here so
  * the request-driven sweep and the cron share one implementation.
  */
 export async function runSlaSweep({ dry = false }: { dry?: boolean } = {}): Promise<SlaSweepResult> {
@@ -209,9 +213,9 @@ export async function runSlaSweep({ dry = false }: { dry?: boolean } = {}): Prom
     await client.query("commit");
 
     // The status flip above is already committed, so a notification that fails (or a process
-    // that dies right here) must not be lost: also pick up recently breached / at-risk tickets
+    // that dies right here) must not be lost: also pick up recently breached tickets
     // that have no notification row for their current SLA target and send those now.
-    const recoveryQuery = (status: "breached" | "at_risk", event: string) =>
+    const recoveryQuery = (status: "breached", event: string) =>
       client.query<{ id: string; target: string }>(
         `select t.id, t.sla_resolution_target as target
            from tickets t
@@ -223,10 +227,9 @@ export async function runSlaSweep({ dry = false }: { dry?: boolean } = {}): Prom
                  and l.dedupe_key like '%:sla:' || to_char(t.sla_resolution_target at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') || ':%')
           limit 50`,
       );
-    const pending = new Map<string, { event: "sla_breached" | "sla_at_risk"; id: string; target: string }>();
+    const pending = new Map<string, { event: "sla_breached"; id: string; target: string }>();
     for (const [event, status, list] of [
       ["sla_breached", "breached", breached],
-      ["sla_at_risk", "at_risk", atRisk],
     ] as const) {
       for (const r of list) pending.set(`${event}:${r.id}`, { event, id: r.id, target: r.target });
       try {
@@ -254,81 +257,48 @@ export async function runSlaSweep({ dry = false }: { dry?: boolean } = {}): Prom
 // Escalation
 // -----------------------------------------------------------------------------------------
 
-type EscalationRow = {
-  id: string;
-  title: string;
+type EscalationRow = EscalationSubject & {
   status: string;
-  escalation_level: number;
+  priority: string;
   sla_resolution_target: Date;
   last_escalated_at: Date | null;
-  assignee_id: string | null;
-  manager_id: string | null;
-  manager_name: string | null;
-  dept_head_id: string | null;
-  policy_l2_id: string | null;
-  policy_l3_id: string | null;
-  policy_next_id: string | null;
-  policy_next_name: string | null;
-  description: string | null;
-  category: string | null;
-  studio_code: string | null;
-  collected_info: Record<string, unknown> | null;
-  assignee_ids: string[] | null;
 };
 
-/** What the ticket activity says, naming the tier the ticket actually went to. */
-function targetLabel(level: number, managerName: string | null): string {
-  if (level === 1) return managerName ? `Reassigned to the reporting manager (${managerName}).` : "No reporting manager resolved - needs an admin.";
-  if (level === 2) return "Reassigned to the department head.";
-  return "No automatic owner left - needs an admin.";
-}
-
 /**
- * Escalate breached, unresolved tickets up the line. Ported from v2's applyEscalations:
+ * Brings people in on late, unfinished tickets. The owner never changes:
  *
- *  - `ops.escalate_after_breach_hours` (default 4) after the SLA target with no resolution,
- *  - level 1 → the owner's reporting manager (employees.reporting_manager, matched by name),
- *    level 2 → the department head, level 3 → nobody left automatic (logged for an admin),
- *  - each step reassigns the ticket, bumps escalation_level, writes an escalation_log row
- *    and a ticket activity, and notifies the new owner ('escalated' event),
- *  - idempotent by construction: the reassignment is a conditional update on the exact
- *    level, so two concurrent sweeps cannot both win, and a ticket never skips a level.
+ *  - P0 climbs every `ops.escalate_after_breach_hours` (at least 6), day and night; other
+ *    priorities 1, 3 and 5 open studio days after the deadline (ESCALATION_STEP_DAYS),
+ *  - level 1 → the routing rulebook's next person or the owner's manager, level 2 → the
+ *    department head, level 3 → an admin (see raise() in oversight.ts),
+ *  - an owner who explained the delay and gave a new date holds the next step off once,
+ *  - each step adds an overseer, bumps escalation_level, writes an escalation_log row and a
+ *    ticket activity, and tells everyone on it ('escalated' event),
+ *  - idempotent by construction: a conditional update on the exact level, so two concurrent
+ *    sweeps cannot both win, and a ticket never skips a level.
  */
 export async function applyEscalations({ dry = false }: { dry?: boolean } = {}): Promise<number> {
   const settings = await pool.query<{ key: string; value: unknown }>(
-    `select key, value from iris.app_settings where key in ('ops.escalate_after_breach_hours','ops.escalation_max_level')`,
+    `select key, value from iris.app_settings where key in ('ops.escalate_after_breach_hours','ops.escalation_max_level','sla.business_hours')`,
   );
   const get = (key: string, fallback: number) => {
     const row = settings.rows.find((r) => r.key === key);
     const n = Number(row?.value);
     return Number.isFinite(n) && n > 0 ? n : fallback;
   };
-  const s = { afterBreachHours: escalationGapHours(get("ops.escalate_after_breach_hours", MIN_ESCALATION_GAP_HOURS)), maxLevel: get("ops.escalation_max_level", 3) };
+  const s = { afterBreachHours: escalationGapHours(get("ops.escalate_after_breach_hours", MIN_ESCALATION_GAP_HOURS)), maxLevel: get("ops.escalation_max_level", 3), hours: (settings.rows.find((r) => r.key === "sla.business_hours")?.value ?? null) as BusinessHoursMap | null };
 
   const client = await pool.connect();
   let escalated = 0;
   try {
     await client.query("set search_path = iris, public");
     // Candidate tickets: breached, unresolved, still under the level cap, past the window.
-    // The level-specific clock (target + afterHours * level) spreads consecutive levels out.
+    // This is the P0 clock, the shortest one; escalationDecision applies the exact timing.
     const candidates = (
       await client.query<EscalationRow>(
-        `select t.id, t.title, t.status, t.escalation_level, t.sla_resolution_target, t.assignee_id,
-                t.description, t.category, t.studio_code, t.collected_info, t.assignee_ids,
-                (select max(el.escalated_at) from escalation_log el where el.ticket_id = t.id) as last_escalated_at,
-                m.id  as manager_id, m.name as manager_name,
-                h.id as dept_head_id,
-                l2.id as policy_l2_id,
-                l3.id as policy_l3_id,
-                nx.id as policy_next_id, nx.name as policy_next_name
-           from tickets t
-           left join employees nx on nx.id = t.collected_info->'_escalation_chain'->>t.escalation_level and nx.is_active
-           left join employees l2 on l2.id = t.collected_info->>'_escalation_l2' and l2.is_active
-           left join employees l3 on l3.id = t.collected_info->>'_escalation_l3' and l3.is_active
-           left join employees m on m.name = (select e.reporting_manager from employees e where e.id = t.assignee_id)
-                                and m.is_active and not m.exclude_from_escalation
-           left join departments d on d.code = t.department_code
-           left join employees h on h.id = d.head_employee_id and h.is_active and not h.exclude_from_escalation
+        `select ${SUBJECT_COLUMNS}, t.status, t.priority, t.sla_resolution_target,
+                (select max(el.escalated_at) from escalation_log el where el.ticket_id = t.id) as last_escalated_at
+           from tickets t ${SUBJECT_JOINS}
           where t.status not in ('resolved','closed')
             and t.sla_status = 'breached'
             and t.sla_resolution_target is not null
@@ -337,11 +307,11 @@ export async function applyEscalations({ dry = false }: { dry?: boolean } = {}):
             -- manager) at most, never up to the department head or admin.
             and not ('recurrence-check' = any(coalesce(t.tags, '{}')) and t.escalation_level >= 1)
             and t.sla_resolution_target < now() - interval '1 hour' * $2 * (t.escalation_level + 1)`,
-        [s.maxLevel, s.afterBreachHours],
+        [s.maxLevel, MIN_ESCALATION_GAP_HOURS],
       )
     ).rows;
 
-    const staff = candidates.some((t) => isAboutTrainer({ category: t.category, collectedInfo: t.collected_info })) ? await loadStaff() : [];
+    const staff = candidates.length ? await loadStaff() : [];
     for (const t of candidates) {
       const decision = escalationDecision(
         {
@@ -350,6 +320,8 @@ export async function applyEscalations({ dry = false }: { dry?: boolean } = {}):
           slaResolutionTarget: t.sla_resolution_target,
           escalationLevel: t.escalation_level,
           lastEscalatedAt: t.last_escalated_at,
+          priority: t.priority,
+          holdUntil: latePlan({ collectedInfo: t.collected_info, slaResolutionTarget: t.sla_resolution_target })?.holdUntil,
         },
         s,
         new Date(),
@@ -361,26 +333,7 @@ export async function applyEscalations({ dry = false }: { dry?: boolean } = {}):
       }
 
       const nextLevel = decision.nextLevel;
-      // Ownership policy can name the level-1 escalation (e.g. facilities: Zahur → Saachi).
-      // The routing rulebook's chain (collected_info._escalation_chain) names every level;
-      // older tickets fall back to _escalation_l2/_l3, then manager / department head.
-      let targetId =
-        t.policy_next_id ??
-        (nextLevel === 1 ? (t.policy_l2_id ?? t.manager_id) : nextLevel === 2 ? (t.policy_l3_id ?? t.dept_head_id) : null);
-      // About a trainer: Anisha, then Mitali, and any other staff still on it come off. Safety,
-      // refund and payment tickets keep their own order, whose people are all admins.
-      let keepOwners = t.assignee_ids ?? [];
-      if (isAboutTrainer({ category: t.category, collectedInfo: t.collected_info })) {
-        const route = trainerRouteFor({ title: t.title, description: t.description, studioCode: t.studio_code, collectedInfo: t.collected_info }, staff);
-        if (!targetId || !route.allowed.includes(targetId) || !["safety_legal", "refunds", "accounts"].includes(String((t.collected_info?._routing as { rule?: string } | undefined)?.rule))) {
-          targetId = route.chain[t.escalation_level] ?? null;
-        }
-        keepOwners = keepOwners.filter((x) => route.allowed.includes(x));
-        t.policy_next_id = targetId;
-        t.policy_next_name = staff.find((e) => e.id === targetId)?.name ?? null;
-      }
-      const targetRole = t.policy_next_id ? "policy" : nextLevel === 1 ? "manager" : nextLevel === 2 ? "department_head" : "admin";
-      const reason = escalationReason(nextLevel, s.afterBreachHours);
+      const reason = escalationReason(nextLevel, s.afterBreachHours, t.priority);
 
       // Claim with a conditional update on the exact current level - the idempotency lock.
       // One transaction per ticket: the level bump, log row and activity land together.
@@ -390,30 +343,31 @@ export async function applyEscalations({ dry = false }: { dry?: boolean } = {}):
         const claimed = await client.query<{ id: string }>(
           `update tickets
               set escalation_level = $2,
-                  assignee_id = coalesce($3, assignee_id),
-                  assignee_ids = case when $3::text is null then assignee_ids
-                                      else array_prepend($3::text, array_remove($5::text[], $3::text)) end,
                   status = case when status in ('open','in_progress','awaiting_response') then 'escalated' else status end,
                   updated_at = now()
-            where id = $1 and escalation_level = $4
+            where id = $1 and escalation_level = $3
               -- Re-check eligibility: it may have been resolved, paused or extended since selection.
               and status not in ('resolved','closed')
               and sla_status = 'breached'
               and not ('info-only' = any(coalesce(tags, '{}')))
             returning id`,
-          [t.id, nextLevel, targetId, t.escalation_level, keepOwners],
+          [t.id, nextLevel, t.escalation_level],
         );
         claimedRow = (claimed.rowCount ?? 0) > 0;
         if (claimedRow) {
+          // Read again under the lock: the owner may have changed since the list was made.
+          const r = raise((await loadSubject(client, t.id)) ?? t, nextLevel, staff);
+          const note = raisedNote(r, staff.find((e) => e.id === r.owner)?.name ?? null);
+          await savePeople(client, t.id, r);
           await client.query(
             `insert into escalation_log (ticket_id, escalation_level, escalated_to_role, escalated_to_employee_id, reason, automatic)
              values ($1, $2, $3, $4, $5, true)`,
-            [t.id, nextLevel, targetRole, targetId, reason],
+            [t.id, nextLevel, r.role, r.added?.id ?? null, reason],
           );
           await client.query(
             `insert into ticket_activities (ticket_id, activity_type, description, actor_name)
              values ($1, 'escalated', $2, 'IRIS')`,
-            [t.id, `${reason} ${t.policy_next_name ? `Reassigned to ${t.policy_next_name} (routing rulebook level ${nextLevel}).` : targetLabel(nextLevel, t.manager_name)}`],
+            [t.id, `${reason} ${note}`],
           );
         }
         await client.query("commit");

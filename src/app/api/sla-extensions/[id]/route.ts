@@ -2,11 +2,13 @@ import { NextResponse, type NextRequest } from "next/server";
 import { asSystem } from "@/lib/server/db";
 import { TRAINING_LEADS } from "@/lib/iris/trainer-routing";
 import { dbError, requireSession } from "@/lib/server/auth";
+import { OVERSEES } from "@/lib/server/oversight";
 import { notifyTicketEvent } from "@/lib/server/notify";
 
 /**
  * POST { decision: "approved" | "rejected", note? }
- * Only the assigned approver (the requester's reporting manager) or an admin may decide.
+ * Only the assigned approver (the requester's reporting manager), someone overseeing the
+ * ticket, or an admin may decide.
  * Approval is the only path that adds time to the SLA: the new target is the later of
  * the old target and now, plus the requested hours, so the owner really gets that time.
  */
@@ -25,16 +27,16 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/sla-ext
     const out = await asSystem(async (c) => {
       const r = (
         await c.query(
-          `select r.*, t.title, t.category, t.status as ticket_status from sla_extension_requests r join tickets t on t.id = r.ticket_id
+          `select r.*, t.title, t.category, t.status as ticket_status, ${OVERSEES.replaceAll("$1", "$2")} as oversees from sla_extension_requests r join tickets t on t.id = r.ticket_id
             where r.id = $1 for update of r, t`,
-          [id],
+          [id, session.employee_id],
         )
       ).rows[0];
       if (!r) return null;
       const isAdmin = session.role === "admin";
       if (r.category === "Trainer Feedback" && !isAdmin && !TRAINING_LEADS.includes(session.employee_id ?? "")) return null;
-      if (!isAdmin && r.approver_employee_id !== session.employee_id) {
-        throw Object.assign(new Error("Only the requester's reporting manager can decide this"), { code: "42501" });
+      if (!isAdmin && r.approver_employee_id !== session.employee_id && !r.oversees) {
+        throw Object.assign(new Error("Only the requester's reporting manager or whoever oversees the ticket can decide this"), { code: "42501" });
       }
       if (!isAdmin && r.requester_employee_id && r.requester_employee_id === session.employee_id) {
         throw Object.assign(new Error("You can't approve your own request"), { code: "42501" });

@@ -5,6 +5,9 @@ import { isStaffRecipient } from "./mail-recipient";
 import { enqueueEmail } from "./outbox";
 import { mailConfigured } from "./mail-core";
 import { runHealthChecks } from "./health-checks";
+import { TICKET_SELECT, toClientTicket } from "./tickets";
+import { bestThisWeek, buildScoreboard, onTimePct, updatesPct, type ScoreRow } from "@/lib/iris/scoreboard";
+import type { Ticket } from "@/lib/iris/sample-tickets";
 import { BRAND, FONT, emailDocument, esc, greeting, grid, label, section, button } from "./email-layout";
 
 /**
@@ -34,6 +37,7 @@ export type Digest = {
   recurrence: { due: number; failed: number };
   trainers: { name: string; score: number; band: string }[] | null;
   health: { errors: number; warnings: number; top: string[] } | null;
+  team: ScoreRow[];
 };
 
 /** ISO week label, e.g. 2026-W45, in IST. */
@@ -94,6 +98,11 @@ export async function buildDigest(c: PoolClient, role: string, scopeLabel: strin
                 where submitted_at >= now() - interval '30 days' group by 1 order by 2 asc limit 5`)
   ).map((r) => ({ name: r.trainer_name, score: r.score, band: r.score >= 80 ? "On track" : r.score >= 65 ? "Watch" : "Coaching priority" }));
 
+  const recent = (await c.query(`${TICKET_SELECT} where t.status not in ('resolved','closed') or t.resolved_at >= now() - interval '7 days'`)).rows;
+  const people = new Map((await all("select id, name from employees")).map((r) => [r.id as string, r.name as string]));
+  const studioHours = (await one("select value from app_settings where key = 'sla.business_hours'"))?.value ?? null;
+  const team = buildScoreboard(recent.map((r) => toClientTicket(r) as unknown as Ticket), { nameOf: (id) => people.get(id), hours: studioHours });
+
   let health: Digest["health"] = null;
   if (role === "admin" || role === "manager") {
     const issues = await runHealthChecks(c, role);
@@ -120,6 +129,7 @@ export async function buildDigest(c: PoolClient, role: string, scopeLabel: strin
     recurrence: { due: rc?.due ?? 0, failed: rc?.failed ?? 0 },
     trainers: trainers.length ? trainers : null,
     health,
+    team,
   };
 }
 
@@ -139,6 +149,10 @@ export function renderDigest(d: Digest, name: string | null, appUrl: string): { 
   const tr = (l: string, r: string) =>
     `<tr><td style="padding:6px 0;border-bottom:1px solid ${BRAND.line}">${l}</td><td align="right" style="padding:6px 0;border-bottom:1px solid ${BRAND.line};white-space:nowrap">${r}</td></tr>`;
 
+  const pct = (n: number | null) => (n === null ? "-" : `${n}%`);
+  const best = bestThisWeek(d.team).map((r) => r.name);
+  const thanks = best.length ? `Everything on time and every update kept: ${best.join(", ")}. Worth a thank you.` : "";
+
   const body = [
     section(`<p style="font-family:${FONT};font-size:15px;color:${BRAND.ink};margin:0">${esc(greeting(name))} here's ${esc(d.scope)} for the last 7 days.</p>`),
     section(grid([
@@ -148,6 +162,9 @@ export function renderDigest(d: Digest, name: string | null, appUrl: string): { 
       stat("First response", hours(d.avgFirstResponseH), d.responded ? `avg across ${d.responded} tickets` : "none recorded this week"),
     ], 2)),
     list("Most reported this week", d.topIssues.map((i) => tr(esc(i.issue), String(i.count)))),
+    thanks ? section(`<p style="font-family:${FONT};font-size:13px;color:${BRAND.ink};margin:0">${label("Best this week")}<br>${esc(thanks)}</p>`) : "",
+    list("How each owner did", d.team.slice(0, 12).map((r) =>
+      tr(`${esc(r.name)}<br><span style="color:${BRAND.faint};font-size:12px">${r.finished} finished, ${r.open} open${r.late ? `, ${r.late} late` : ""}</span>`, `${pct(onTimePct(r))} on time<br><span style="color:${BRAND.faint};font-size:12px">${pct(updatesPct(r))} updates kept</span>`))),
     list("Oldest open tickets", d.oldestOpen.map((t) => tr(`<b>${esc(t.ticket)}</b> ${esc(t.title.slice(0, 70))}<br><span style="color:${BRAND.faint};font-size:12px">${esc(t.priority)} · ${esc(t.owner)}</span>`, `${t.ageDays}d`))),
     d.recurrence.due || d.recurrence.failed
       ? section(`<p style="font-family:${FONT};font-size:13px;color:${BRAND.ink};margin:0">${label("Repair re-checks")}<br>${d.recurrence.due} due now${d.recurrence.failed ? ` · <b style="color:#b42318">${d.recurrence.failed} fault${d.recurrence.failed > 1 ? "s" : ""} returned this week</b>` : ""}.</p>`)
@@ -163,6 +180,8 @@ export function renderDigest(d: Digest, name: string | null, appUrl: string): { 
     `${greeting(name)} here's ${d.scope} for the last 7 days (${d.week}).`,
     `New ${d.created} · Resolved ${d.resolved} · Open ${d.openNow} (${d.breachedOpen} past SLA) · First response ${hours(d.avgFirstResponseH)}`,
     d.topIssues.length ? `Most reported: ${d.topIssues.map((i) => `${i.issue} (${i.count})`).join(", ")}` : "",
+    thanks,
+    d.team.length ? `Owners: ${d.team.slice(0, 12).map((r) => `${r.name} ${pct(onTimePct(r))} on time, ${pct(updatesPct(r))} updates kept, ${r.late} late`).join("; ")}` : "",
     d.oldestOpen.length ? `Oldest open: ${d.oldestOpen.map((t) => `${t.ticket} ${t.ageDays}d`).join(", ")}` : "",
     d.health ? `Settings health: ${d.health.errors} problems, ${d.health.warnings} warnings.` : "",
     appUrl,

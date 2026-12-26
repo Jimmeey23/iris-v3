@@ -56,7 +56,7 @@ export const SLA_DEFINITIONS: SLADefinition[] = [
     name: "Critical",
     description: "Safety incidents, major studio operational disruptions, critical system failures affecting multiple operations. Immediate intervention required.",
     responseTargetMins: 30,
-    resolutionTargetMins: 480,
+    resolutionTargetMins: 2880,
     escalationThresholdMins: 30,
     businessHoursOnly: false,
     autoActions: [
@@ -131,7 +131,7 @@ export const SLA_DEFINITIONS: SLADefinition[] = [
     name: "High",
     description: "Significant client-facing disruptions, payment or membership issues with substantial impact, essential equipment failures, issues affecting scheduled classes or service delivery.",
     responseTargetMins: 120,
-    resolutionTargetMins: 840,
+    resolutionTargetMins: 2520,
     escalationThresholdMins: 90,
     businessHoursOnly: true,
     autoActions: [
@@ -207,7 +207,7 @@ export const SLA_DEFINITIONS: SLADefinition[] = [
     name: "Medium",
     description: "Individual client requests, non-critical technical issues, maintenance requirements that do not immediately disrupt operations.",
     responseTargetMins: 240,
-    resolutionTargetMins: 2520,
+    resolutionTargetMins: 4200,
     escalationThresholdMins: 360,
     businessHoursOnly: true,
     autoActions: [
@@ -280,7 +280,7 @@ export const SLA_DEFINITIONS: SLADefinition[] = [
     name: "Low",
     description: "General enquiries, minor improvements, non-urgent administrative requests.",
     responseTargetMins: 840,
-    resolutionTargetMins: 4200,
+    resolutionTargetMins: 5880,
     escalationThresholdMins: 1440,
     businessHoursOnly: true,
     autoActions: [

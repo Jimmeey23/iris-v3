@@ -126,8 +126,27 @@ describe("Escalation decision (ported from v2's applyEscalations)", () => {
   });
 
   it("writes a reason a human can read", () => {
-    expect(escalationReason(1, 6)).toBe("Automatic escalation level 1: SLA unresolved more than 6h past the resolution target.");
-    expect(escalationReason(2, 6)).toBe("Automatic escalation level 2: still unresolved 6h after level 1.");
+    expect(escalationReason(1, 6, "P2")).toBe("Still open 1 working day after its deadline (level 1).");
+    expect(escalationReason(3, 6, "P2")).toBe("Still open 5 working days after its deadline (level 3).");
+    expect(escalationReason(2, 6, "P0")).toBe("Critical, and still open 12 hours after its deadline (level 2).");
+  });
+
+  it("gives everything but P0 1, 3 and 5 working days", () => {
+    const day = (n: number) => new Date(+new Date("2026-11-10T06:00:00Z") + n * 86_400_000); // Tuesday
+    const late = (over = {}) => ticket({ priority: "P2", slaResolutionTarget: day(0).toISOString(), ...over });
+    expect(escalationDecision(late(), s, day(0.9)).escalate).toBe(false);
+    expect(escalationDecision(late(), s, day(1.01))).toEqual({ escalate: true, nextLevel: 1 });
+    expect(escalationDecision(late({ escalationLevel: 1, lastEscalatedAt: day(1).toISOString() }), s, day(2.9)).escalate).toBe(false);
+    expect(escalationDecision(late({ escalationLevel: 1, lastEscalatedAt: day(1).toISOString() }), s, day(3.01))).toEqual({ escalate: true, nextLevel: 2 });
+    expect(escalationDecision(late({ escalationLevel: 2, lastEscalatedAt: day(3).toISOString() }), s, day(5.01))).toEqual({ escalate: true, nextLevel: 3 });
+  });
+
+  it("waits while the owner's new date holds, but never for a P0", () => {
+    const holdUntil = new Date(+now + 3_600_000).toISOString();
+    const target = "2026-11-01T04:00:00Z";
+    expect(escalationDecision(ticket({ priority: "P1", slaResolutionTarget: target, holdUntil }), s, now).escalate).toBe(false);
+    expect(escalationDecision(ticket({ priority: "P1", slaResolutionTarget: target }), s, now).escalate).toBe(true);
+    expect(escalationDecision(ticket({ priority: "P0", slaResolutionTarget: target, holdUntil }), s, now).escalate).toBe(true);
   });
 });
 

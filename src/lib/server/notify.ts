@@ -6,7 +6,8 @@ import { pool as requestPool, mainPool, runAsRealWorkspace } from "./db";
 import { sendMail, mailConfigured } from "./mailer";
 import { enqueueEmail, deliverPending } from "./outbox";
 import { isStaffRecipient } from "./mail-recipient";
-import { RULE_EVENT, statusEvent, type NotifyEvent } from "@/lib/iris/notify-events";
+import { overseersOf } from "@/lib/iris/accountability";
+import { ON_BY_DEFAULT, RULE_EVENT, statusEvent, type NotifyEvent } from "@/lib/iris/notify-events";
 import {
   renderNotificationEmail,
   type EmailTemplateOverridesMap,
@@ -79,6 +80,10 @@ const IN_APP_TYPE: Record<NotifyEvent, "critical" | "sla" | "escalated" | "assig
   escalated: "escalated",
   sla_at_risk: "sla",
   sla_breached: "sla",
+  update_due: "sla",
+  update_missed: "sla",
+  safety_overdue: "critical",
+  late_review: "escalated",
   sla_extension_requested: "sla",
   sla_extension_decided: "sla",
 };
@@ -152,7 +157,7 @@ async function deliver(
       )
     ).rows[0];
     // For newly added events that haven't been saved in notification_rules yet, default to enabled.
-    const rule = ruleRow ?? (event === "owner_added" || event === "department_added" || event.startsWith("sla_extension_") ? { in_app: true, email: true } : null);
+    const rule = ruleRow ?? (ON_BY_DEFAULT.has(event) ? { in_app: true, email: true } : null);
     if (!rule) return null;
 
     const settings = Object.fromEntries(
@@ -350,7 +355,7 @@ async function loadTicket(c: PoolClient, given: NotifyTicket, escalationReason?:
             t.assignee_id, t.assignee_ids, a.name as assignee_name,
             t.reporter_id, r.name as reporter_name,
             t.affected_client, t.sla_response_target, t.sla_resolution_target,
-            t.resolution_summary, t.escalation_level
+            t.resolution_summary, t.escalation_level, t.collected_info
        from tickets t
        left join studios s on s.code = t.studio_code
        left join departments d on d.code = t.department_code
@@ -367,13 +372,15 @@ async function loadTicket(c: PoolClient, given: NotifyTicket, escalationReason?:
     : r.assignee_id
       ? [r.assignee_id]
       : [];
-  let ownerNames: string[] = [];
+  const nameById = new Map<string, string>();
   if (ownerIds.length > 0) {
     const empRows = (await c.query("select id, name from employees where id = any($1)", [ownerIds])).rows;
-    const byId = new Map(empRows.map((e) => [e.id as string, e.name as string]));
-    ownerNames = ownerIds.map((id) => byId.get(id)).filter((x): x is string => Boolean(x));
+    for (const e of empRows) nameById.set(e.id as string, e.name as string);
   }
 
+  const overseerIds = overseersOf({ assigneeId: r.assignee_id ?? undefined, assigneeIds: ownerIds, escalationLevel: r.escalation_level, collectedInfo: r.collected_info }).map((o) => o.id);
+  const namesOf = (ids: string[]) => ids.map((id) => nameById.get(id)).filter((x): x is string => Boolean(x));
+  const ownerNames = namesOf(ownerIds.filter((id) => !overseerIds.includes(id)));
   let resolvedEscReason = escalationReason ?? given.escalationReason ?? null;
   if (!resolvedEscReason && Number(r.escalation_level) > 0) {
     const escRow = (
@@ -404,6 +411,8 @@ async function loadTicket(c: PoolClient, given: NotifyTicket, escalationReason?:
     assigneeIds: ownerIds,
     assigneeName: r.assignee_name,
     ownerNames,
+    overseerIds,
+    overseerNames: namesOf(overseerIds),
     reporterId: r.reporter_id,
     reporterName: r.reporter_name,
     affectedClient: r.affected_client,
@@ -427,8 +436,9 @@ async function resolveRecipients(
     if (id && !roles.has(id)) roles.set(id, role);
   };
   const addOwners = (role: RecipientRole = "owner") => {
+    const watching = new Set(t.overseerIds ?? []);
     add(t.assigneeId, role);
-    for (const oid of t.assigneeIds ?? []) add(oid, role);
+    for (const oid of t.assigneeIds ?? []) add(oid, watching.has(oid) ? "manager" : role);
   };
 
   const managerOf = async (employeeId: string | null | undefined) => {
@@ -483,14 +493,28 @@ async function resolveRecipients(
       add(await deptHead(), "manager");
       break;
     case "escalated":
+      // The owner, and whoever has been brought in so far. The next level up isn't told early.
+      addOwners("owner");
+      add(t.reporterId, "reporter");
+      break;
+    case "late_review":
+      addOwners("owner");
+      break;
+    case "sla_at_risk":
+    case "sla_breached":
+    case "update_due":
+      // The owner's to answer. Their manager hears only if they don't.
+      add(t.assigneeId, "owner");
+      for (const oid of t.assigneeIds ?? []) if (!t.overseerIds?.includes(oid)) add(oid, "owner");
+      break;
+    case "update_missed":
+      addOwners("owner");
+      add(await managerOf(t.assigneeId), "manager");
+      break;
+    case "safety_overdue":
       addOwners("owner");
       add(await managerOf(t.assigneeId), "manager");
       add(await deptHead(), "manager");
-      add(t.reporterId, "reporter");
-      break;
-    case "sla_at_risk":
-      addOwners("owner");
-      add(await managerOf(t.assigneeId), "manager");
       break;
     case "sla_extension_requested":
       // Internal only: the requester's reporting manager (or the resolved approver).
@@ -498,11 +522,6 @@ async function resolveRecipients(
       break;
     case "sla_extension_decided":
       add(extra.extension?.requesterEmployeeId ?? t.assigneeId, "owner");
-      break;
-    case "sla_breached":
-      addOwners("owner");
-      add(await managerOf(t.assigneeId), "manager");
-      add(await deptHead(), "manager");
       break;
     default:
       add(t.reporterId, "reporter");

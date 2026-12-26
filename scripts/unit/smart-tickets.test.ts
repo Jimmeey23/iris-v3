@@ -116,7 +116,7 @@ describe("today", () => {
     const orphan = ticket({ assigneeId: undefined });
     const r = buildToday([fine, waiting, due, late, crit, orphan], opts);
     expect(r.now.map((i) => i.ticket.id)).toEqual([crit.id, orphan.id, due.id, late.id]);
-    expect(r.now[3].reason).toBe("Overdue by 2d");
+    expect(r.now[3].reason).toBe("Overdue by 2d. Say what's holding it up and give a new date");
     expect(r.now[1].action.kind).toBe("assign");
     expect(r.waiting.map((i) => i.ticket.id)).toEqual([waiting.id]);
     expect(r.watch.map((i) => i.ticket.id)).toEqual([fine.id]);

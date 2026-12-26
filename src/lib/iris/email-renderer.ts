@@ -45,6 +45,9 @@ export interface EmailTicketContext {
   slaResolutionTarget?: string | null;
   resolutionSummary?: string | null;
   escalationLevel?: number | null;
+  /** Managers and admins brought in above the owner. */
+  overseerIds?: string[];
+  overseerNames?: string[];
   escalationReason?: string | null;
 }
 
@@ -166,9 +169,9 @@ export const NOTIFICATION_EMAIL_CATALOG: EmailTemplateCatalogEntry[] = [
     code: "EML_SLA_AT_RISK",
     event: "sla_at_risk",
     ruleName: RULE_EVENT.sla_at_risk,
-    name: "SLA Approaching (75% Elapsed)",
-    description: "Proactive warning when 75% of the resolution window has elapsed so teams can act before breach.",
-    recipientSummary: "Owner · Reporting Manager",
+    name: "Deadline Coming Up",
+    description: "Reminds the owner half-way to the deadline, and again the day before.",
+    recipientSummary: "Owner",
     accentColor: "amber",
   },
   {
@@ -176,8 +179,44 @@ export const NOTIFICATION_EMAIL_CATALOG: EmailTemplateCatalogEntry[] = [
     event: "sla_breached",
     ruleName: RULE_EVENT.sla_breached,
     name: "SLA Breached",
-    description: "High-priority alert sent the moment a ticket crosses its SLA resolution deadline.",
-    recipientSummary: "Owner · Reporting Manager · Dept Head",
+    description: "Sent the moment a ticket passes its deadline: the owner says what is holding it up and gives a new date.",
+    recipientSummary: "Owner",
+    accentColor: "rose",
+  },
+  {
+    code: "EML_UPDATE_DUE",
+    event: "update_due",
+    ruleName: RULE_EVENT.update_due,
+    name: "Update Due",
+    description: "Reminds the owner when their next update is due: daily for P1, every 2 working days for P2, every 3 for P3.",
+    recipientSummary: "Owner",
+    accentColor: "amber",
+  },
+  {
+    code: "EML_UPDATE_MISSED",
+    event: "update_missed",
+    ruleName: RULE_EVENT.update_missed,
+    name: "Update Missed",
+    description: "Sent when the reminder went unanswered for one more turn, so the manager knows too.",
+    recipientSummary: "Owner · Reporting Manager · Overseers",
+    accentColor: "rose",
+  },
+  {
+    code: "EML_SAFETY_OVERDUE",
+    event: "safety_overdue",
+    ruleName: RULE_EVENT.safety_overdue,
+    name: "Not Made Safe In Time",
+    description: "A critical ticket has not been marked safe within 8 hours. Sent day or night.",
+    recipientSummary: "Owner · Reporting Manager · Dept Head · Overseers",
+    accentColor: "rose",
+  },
+  {
+    code: "EML_LATE_REVIEW",
+    event: "late_review",
+    ruleName: RULE_EVENT.late_review,
+    name: "Weekly Late Ticket Review",
+    description: "Every week for a ticket that has been through every level and is still open.",
+    recipientSummary: "Owner · Overseers",
     accentColor: "rose",
   },
   {
@@ -203,8 +242,8 @@ export const NOTIFICATION_EMAIL_CATALOG: EmailTemplateCatalogEntry[] = [
     event: "escalated",
     ruleName: RULE_EVENT.escalated,
     name: "Ticket Escalated",
-    description: "Urgent escalation alert routed up the management chain with SLA context and required action steps.",
-    recipientSummary: "Owner · Reporting Manager · Dept Head · Reporter",
+    description: "Tells the owner who is now overseeing their late ticket, and tells the overseer what they can do. The owner stays responsible.",
+    recipientSummary: "Owner · Overseers · Reporter",
     accentColor: "rose",
   },
   {
@@ -266,6 +305,8 @@ export function renderNotificationEmail(input: RenderNotificationInput): Rendere
   const ref = t.ticketId || t.id;
   const labelRef = `${ref}: ${t.title}`;
   const isOwner = role === "owner";
+  const isManager = role === "manager";
+  const overseers = t.overseerNames?.join(" and ") ?? "";
   const actor = actorName ? firstName(actorName) ?? actorName : null;
   const statusDisplay = (t.status ?? "open").replace(/_/g, " ");
   const studioDisplay = t.studioName
@@ -466,65 +507,100 @@ export function renderNotificationEmail(input: RenderNotificationInput): Rendere
       inApp: `New comment on ${ref}`,
     },
     escalated: {
-      subject: `[ESCALATED · L${t.escalationLevel || 1}] ${ref} - ${t.title}`,
-      context: `Escalation · Level ${t.escalationLevel || 1}`,
+      subject: `[Late, level ${t.escalationLevel || 1}] ${ref}: ${t.title}`,
+      context: `Escalation level ${t.escalationLevel || 1}`,
       accent: BRAND.red,
-      heading: isOwner ? "Your ticket has been escalated" : "Urgent: Ticket escalated for intervention",
-      lede: `${t.title} has been escalated${t.escalationLevel ? ` to Level ${t.escalationLevel}` : ""} and requires management attention.`,
+      heading: isOwner ? "Your ticket is late and has been escalated" : isManager ? "You're now overseeing a late ticket" : "This ticket has been escalated",
+      lede: isOwner
+        ? `${t.title} is still yours to finish. ${overseers ? `${overseers} ${(t.overseerNames?.length ?? 0) > 1 ? "are" : "is"} now overseeing it.` : ""}`.trim()
+        : `${t.title} is late. ${ownersDisplay} still ${(t.ownerNames?.length ?? 0) > 1 ? "own" : "owns"} it.`,
       calloutBlock: callout({
-        title: `Escalation Level ${t.escalationLevel || 1}`,
-        body:
-          t.escalationReason ||
-          (dueDisplay
-            ? `Resolution SLA target (${dueDisplay}) requires immediate leadership review and owner coordination.`
-            : "Immediate leadership review and resolution plan required."),
+        title: `Level ${t.escalationLevel || 1}`,
+        body: t.escalationReason || (dueDisplay ? `It was due ${dueDisplay}.` : "It is past its deadline."),
         tone: "danger",
-      }),
-      steps: [
-        "Confirm active ownership or reassign immediately if the current owner is blocked.",
-        "Ensure the studio team has an internal status update on the ticket.",
-        "Record the recovery action plan on the ticket.",
-      ],
-      cta: "Take Action on Escalation",
-      why: "this ticket was escalated in your reporting line",
-      inApp: "Ticket escalated",
-    },
-    sla_at_risk: {
-      subject: `[SLA Warning] ${ref} - Approaching Deadline: ${t.title}`,
-      context: "SLA Approaching",
-      accent: "#d97706",
-      heading: "SLA deadline is approaching",
-      lede: `${t.title} has consumed over 75% of its resolution window${dueDisplay ? ` (target: ${dueDisplay})` : ""}.`,
-      calloutBlock: callout({
-        title: dueDisplay ? `Resolution Target: ${dueDisplay}` : "75% of SLA Window Elapsed",
-        body: "Prioritize resolution now or request a documented SLA extension if waiting on an external vendor or client.",
-        tone: "warning",
       }),
       steps: isOwner
-        ? ["Complete resolution or log an update with expected completion time."]
-        : ["Check in with the assigned owner to remove any blockers."],
-      cta: "Open Ticket Before Breach",
-      why: "this ticket is approaching its SLA resolution deadline",
-      inApp: "SLA approaching",
+        ? ["Say what is holding it up and when it will be done.", "Ask your overseer for the decision, money or help you need."]
+        : isManager
+          ? ["Ask the owner for a new date if there isn't one.", "Clear what is blocking them, or approve more time.", "Take it over only if they can't finish it. You'll be asked why."]
+          : [],
+      cta: "Open Ticket",
+      why: isManager ? "a late ticket was escalated to you" : "you own or reported this ticket",
+      inApp: isOwner ? `Escalated, still yours: ${ref}` : isManager ? `You're overseeing ${ref}` : "Ticket escalated",
+    },
+    sla_at_risk: {
+      subject: `[Due soon] ${ref}: ${t.title}`,
+      context: "Deadline coming up",
+      accent: "#d97706",
+      heading: "This ticket's deadline is coming up",
+      lede: `${t.title} is due${dueDisplay ? ` ${dueDisplay}` : " soon"}.`,
+      steps: ["Finish it, or post where it stands.", "If it can't be done in time, ask for more time now, not after the deadline."],
+      cta: "Open Ticket",
+      why: "you own this ticket",
+      inApp: `Due soon: ${ref}`,
     },
     sla_breached: {
-      subject: `[SLA BREACHED] ${ref} - Overdue: ${t.title}`,
-      context: "SLA Breached",
+      subject: `[Late] ${ref}: ${t.title}`,
+      context: "Past its deadline",
       accent: BRAND.red,
-      heading: "SLA resolution target has been breached",
-      lede: `${t.title} passed its committed resolution target${dueDisplay ? ` (${dueDisplay})` : ""} without closure.`,
+      heading: "Your ticket is late",
+      lede: `${t.title} was due${dueDisplay ? ` ${dueDisplay}` : ""} and is still open.`,
       calloutBlock: callout({
-        title: dueDisplay ? `Target Passed: ${dueDisplay}` : "SLA Resolution Window Exceeded",
-        body: "Automatic escalation rules apply to breached tickets. Please resolve or escalate with a recovery note immediately.",
+        title: "Say what is holding it up, and the new date",
+        body: t.priority === "P0" ? "Critical tickets keep escalating until they are fixed." : "A clear reason with a new date holds off the next escalation once.",
         tone: "danger",
       }),
-      steps: [
-        "Post an immediate status update explaining current blocker and ETA.",
-        "Update the studio manager internally, or request more time from your reporting manager in IRIS.",
-      ],
-      cta: "Resolve Breached Ticket",
-      why: "a ticket in your scope breached its SLA target",
-      inApp: "SLA breached",
+      steps: ["Open the ticket and post what is blocking it and when it will be done.", "Need longer? Ask for more time from the ticket."],
+      cta: "Explain And Give A Date",
+      why: "you own this ticket",
+      inApp: `Late: say why and give a new date on ${ref}`,
+    },
+    update_due: {
+      subject: `[Update due] ${ref}: ${t.title}`,
+      context: "Update due",
+      accent: "#d97706",
+      heading: "Your update is due",
+      lede: `Nobody can see where ${t.title} stands. One line is enough.`,
+      steps: ["Working on it, waiting on someone, need more time, or done: pick one and add a line."],
+      cta: "Post An Update",
+      why: "you own this ticket",
+      inApp: `Update due on ${ref}`,
+    },
+    update_missed: {
+      subject: `[No update] ${ref}: ${t.title}`,
+      context: "Update missed",
+      accent: BRAND.red,
+      heading: isOwner ? "Your update is still missing" : "No update from the owner",
+      lede: isOwner
+        ? `You were reminded about ${t.title}. Your manager has now been told there is still no update.`
+        : `${ownersDisplay} ${(t.ownerNames?.length ?? 0) > 1 ? "haven't" : "hasn't"} said where ${t.title} stands, even after a reminder.`,
+      steps: isOwner ? ["Post where it stands and what happens next."] : ["Check in with them and ask for a one-line update on the ticket."],
+      cta: isOwner ? "Post An Update" : "Open Ticket",
+      why: isOwner ? "you own this ticket" : "you manage the owner or oversee this ticket",
+      inApp: isOwner ? `Update still missing on ${ref}` : `No update from ${t.assigneeName ?? "the owner"} on ${ref}`,
+    },
+    safety_overdue: {
+      subject: `[CRITICAL, not safe yet] ${ref}: ${t.title}`,
+      context: "Critical ticket",
+      accent: BRAND.red,
+      heading: "This critical ticket hasn't been made safe",
+      lede: `${t.title} should have been made safe within 8 hours.`,
+      calloutBlock: callout({ title: "Make it safe first", body: "Close off the area, stop using the equipment or move the class. The full fix can follow.", tone: "danger" }),
+      steps: ["Make it safe now.", "Then press \"It's safe now\" on the ticket and say what was done."],
+      cta: "Open Ticket Now",
+      why: isManager ? "you manage the owner or their department" : "you own this ticket",
+      inApp: `Critical, not made safe: ${ref}`,
+    },
+    late_review: {
+      subject: `[Weekly review] ${ref} is still open: ${t.title}`,
+      context: "Weekly review",
+      accent: BRAND.red,
+      heading: "Still open after every level",
+      lede: `${t.title} was due${dueDisplay ? ` ${dueDisplay}` : " some time ago"}. ${ownersDisplay} still ${(t.ownerNames?.length ?? 0) > 1 ? "own" : "owns"} it${overseers ? `, with ${overseers} overseeing` : ""}.`,
+      steps: ["Decide together: finish it this week, agree a new date, or close it with the reason."],
+      cta: "Open Ticket",
+      why: "you own or oversee this ticket",
+      inApp: `Weekly review: ${ref} is still open`,
     },
     sla_extension_requested: {
       subject: `[Approval Needed] ${ref} - ${extRequester} requests +${ext.hours}h SLA: ${t.title}`,

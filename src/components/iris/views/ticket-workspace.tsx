@@ -6,6 +6,7 @@ import { ticketsApi } from "@/lib/iris/live-data";
 import { toast } from "sonner";
 import { ALL_TICKETS, type Ticket, getAssignee, getReporter, getStudio, getDepartment, isOwner as isTicketOwner } from "@/lib/iris/sample-tickets";
 import { EMPLOYEES, EMPLOYEE_MAP, DEPARTMENTS, STATUS_CONFIG, type TicketStatus } from "@/lib/iris/types";
+import { isOverseer, overseersOf, ownersOf } from "@/lib/iris/accountability";
 import { followUpLabel } from "@/lib/iris/follow-up";
 import { nextStepFor } from "@/lib/iris/next-step";
 import { ownerOptions } from "@/lib/iris/owner-options";
@@ -58,7 +59,7 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
   // Admins can act on any ticket, including imported ones.
   const readOnly = Boolean(ticket.legacy) && !isAdmin;
   const assignmentLocked = !isAdmin && (readOnly || Boolean(ticket.assignmentLocked));
-  const [ownerIds, setOwnerIds] = React.useState<string[]>(ticket.assigneeIds?.length ? ticket.assigneeIds : ticket.assigneeId ? [ticket.assigneeId] : []);
+  const [ownerIds, setOwnerIds] = React.useState<string[]>(() => ownersOf(ticket));
   const [primaryOwner, setPrimaryOwner] = React.useState<string | null>(ticket.assigneeId ?? null);
   const [deptCodes, setDeptCodes] = React.useState<string[]>(ticket.departmentCodes?.length ? ticket.departmentCodes : ticket.departmentCode ? [ticket.departmentCode] : []);
   const [primaryDept, setPrimaryDept] = React.useState<string | null>(ticket.departmentCode ?? null);
@@ -66,12 +67,12 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
   // The ticket object is refreshed in place (other panels, admin controls, background
   // reloads, sweeps). Keep the local copies in step so a ticket resolved elsewhere
   // doesn't keep showing its old status here.
-  const ownersKey = (ticket.assigneeIds ?? []).join(",");
+  const ownersKey = `${ownersOf(ticket).join(",")}|${overseersOf(ticket).length}`;
   const deptsKey = (ticket.departmentCodes ?? []).join(",");
   React.useEffect(() => setStatus(ticket.status), [ticket.status]);
   React.useEffect(() => setSlaPaused(ticket.slaStatus === "paused"), [ticket.slaStatus]);
   React.useEffect(() => {
-    setOwnerIds(ticket.assigneeIds?.length ? ticket.assigneeIds : ticket.assigneeId ? [ticket.assigneeId] : []);
+    setOwnerIds(ownersOf(ticket));
     setPrimaryOwner(ticket.assigneeId ?? null);
   }, [ownersKey, ticket.assigneeId]);
   React.useEffect(() => {
@@ -155,10 +156,12 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
   const studio = getStudio(ticket);
 
   // Resolution permission - the owner, the owner's reporting manager, or an admin.
-  const isOwner = isTicketOwner(ticket, currentUser.id) || ownerIds.includes(currentUser.id);
+  const overseeing = isOverseer(ticket, currentUser.id);
+  const overseerNames = overseersOf(ticket).map((o) => EMPLOYEE_MAP[o.id]?.name).filter(Boolean).join(", ");
+  const isOwner = ownerIds.includes(currentUser.id) || (isTicketOwner(ticket, currentUser.id) && !overseeing);
   const isOwnersManager =
     currentUser.tier === "manager" && !!assignee?.reportingManager && assignee.reportingManager === currentUser.name;
-  const canResolve = isOwner || isOwnersManager || currentUser.tier === "admin";
+  const canResolve = isOwner || overseeing || isOwnersManager || currentUser.tier === "admin";
 
   const handleResolve = async (summary: string) => {
     if (busy) return;
@@ -303,10 +306,11 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
                 busy={busy}
                 canAcknowledge={!ticket.firstResponseAt && !mustAccept && !readOnly && !done}
                 onAcknowledge={() => void save({ acknowledge: true }, "First reply recorded")}
+                onMadeSafe={readOnly || done ? undefined : (note) => save({ madeSafe: note }, "Marked safe")}
               />
             )}
             <dl className="grid grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-4 border-t border-border bg-muted/30 px-5 sm:px-6 py-4">
-              <Fact label={ownerIds.length > 1 ? "Owners" : "Owner"}>{ownerNames || "Nobody yet"}</Fact>
+              <Fact label={ownerIds.length > 1 ? "Owners" : "Owner"}>{ownerNames || "Nobody yet"}{overseerNames && !done && <span className="block text-[12px] font-normal text-muted-foreground">Overseen by {overseerNames}</span>}</Fact>
               <Fact label="Where">{[studio?.name, areaOf(ticket)].filter(Boolean).join(", ") || "Not given"}</Fact>
               <Fact label={ticket.affectedClient ? "Member" : "Type"}>{ticket.affectedClient ?? ticket.subcategory ?? ticket.category ?? "Uncategorised"}</Fact>
               {infoOnly || ticket.legacy ? (
@@ -323,7 +327,9 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
                 ticket={ticket}
                 notesOnly={done || infoOnly || Boolean(ticket.legacy)}
                 canResolve={canResolve}
+                isOwner={isOwner}
                 onResolve={setResolveNote}
+                onMoreTime={askMoreTime}
                 inputRef={updateRef}
               />
               {/* Bike / microphone recurrence check: outcome buttons, or the schedule on the original */}
@@ -434,6 +440,8 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
               {!infoOnly && <EscalationLadder
                 ticketId={ticket.id}
                 level={ticket.escalationLevel}
+                priority={ticket.priority}
+                canTakeOver={primaryOwner !== currentUser.id && (overseeing || currentUser.tier !== "executive")}
                 refreshKey={`${ticket.status}|${ticket.assigneeId ?? ""}|${ticket.updatedAt ?? ""}`}
                 canManage={currentUser.tier === "admin" || currentUser.tier === "manager"}
                 readOnly={readOnly}

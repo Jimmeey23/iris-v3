@@ -36,8 +36,8 @@ const BASE_TICKET = {
 };
 
 describe("Email Renderer & Styled Templates", () => {
-  it("renders accurate, table-based, XSS-safe HTML and plain text for all 15 lifecycle events", () => {
-    expect(NOTIFICATION_EMAIL_CATALOG).toHaveLength(15);
+  it("renders accurate, table-based, XSS-safe HTML and plain text for all 19 lifecycle events", () => {
+    expect(NOTIFICATION_EMAIL_CATALOG).toHaveLength(19);
 
     for (const entry of NOTIFICATION_EMAIL_CATALOG) {
       const out = renderNotificationEmail({

@@ -1,6 +1,6 @@
 /**
  * Re-time the SLA of open tickets to the current sla_definitions
- * (run after db/migrations-sla-tightened-targets.sql).
+ * (run after db/migrations-sla-updated-targets.sql).
  *   npx tsx scripts/retime-open-sla.mts          # dry run: prints the changes
  *   npx tsx scripts/retime-open-sla.mts --apply  # writes them
  *

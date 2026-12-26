@@ -6,6 +6,8 @@ import { fetchTicket } from "@/lib/server/tickets";
 import { loadStaff } from "@/lib/server/trainer-owners";
 import { allowedSentence, isAboutTrainer, trainerRouteFor } from "@/lib/iris/trainer-routing";
 import { decideOwnership, policyCollectedInfo } from "@/lib/iris/ownership-policy";
+import { accountableOwner, isPastDue, latePlan, makeLatePlan, overseersOf, ownersOf, storedOverseers } from "@/lib/iris/accountability";
+import { raisedNote, syncOverseers } from "@/lib/server/oversight";
 import { cleanNextStep, isDone, storedNextStep } from "@/lib/iris/next-step";
 import { INFO_ONLY_TAG, SYSTEM_TAGS, isFormAssessment, releaseInfoOnly } from "@/lib/server/info-only";
 import { slaTargetsFor } from "@/lib/server/sla-targets";
@@ -73,7 +75,6 @@ function notifyPatchChanges(
   if (ticket.escalationLevel > before.escalation_level) notifyTicketEvent("escalated", ticket, session);
   if (ticket.slaStatus !== before.sla_status) {
     if (ticket.slaStatus === "breached") notifyTicketEvent("sla_breached", ticket, session, { dedupe: `sla:${ticket.slaResolutionTarget}` });
-    else if (ticket.slaStatus === "at_risk") notifyTicketEvent("sla_at_risk", ticket, session, { dedupe: `sla:${ticket.slaResolutionTarget}` });
   }
 }
 
@@ -106,7 +107,12 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
     set("sla_status", b.slaStatus);
   }
   // Owners are set inside the transaction: who may own the ticket depends on what it is about.
-  const ownersSent = b.assigneeId !== undefined || Array.isArray(b.assigneeIds);
+  // Taking a ticket over is a deliberate act with a reason, never a side effect of escalation.
+  const takeOver = typeof b.takeOver === "string" ? b.takeOver.trim().slice(0, 500) : null;
+  if (takeOver !== null && takeOver.length < 5) return NextResponse.json({ error: "Say why you are taking this over" }, { status: 400 });
+  const madeSafe = typeof b.madeSafe === "string" ? b.madeSafe.trim().slice(0, 500) : null;
+  if (madeSafe !== null && madeSafe.length < 5) return NextResponse.json({ error: "Say what was done to make it safe" }, { status: 400 });
+  const ownersSent = takeOver !== null || b.assigneeId !== undefined || Array.isArray(b.assigneeIds);
   if (Array.isArray(b.departmentCodes)) set("department_codes", strList(b.departmentCodes));
   if (b.departmentCode !== undefined) set("department_code", b.departmentCode || null);
   // Linked tickets are stored by their human ticket number (P57-…); tags are free text.
@@ -185,22 +191,34 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
   // extendSlaHours is applied inside the transaction below, so it counts as a change here.
   // The next step is stored in its own statement below, so it counts as a change here too.
   const hasNextStep = Boolean(b.nextStep && typeof b.nextStep === "object");
-  if (!sets.length && !ownersSent && extendHours <= 0 && !hasNextStep) return NextResponse.json({ error: "Nothing to update" }, { status: 400 });
+  if (!sets.length && !ownersSent && extendHours <= 0 && !hasNextStep && madeSafe === null) return NextResponse.json({ error: "Nothing to update" }, { status: 400 });
 
   try {
     let before: BeforeSnapshot | null = null;
     const prevCategory: { category?: string | null; subcategory?: string | null } = {};
-    const staff = ownersSent || typeof b.category === "string" ? await loadStaff() : [];
-    const ticket = await withUser(auth.session.user_id, async (c) => {
+    const staff = ownersSent || typeof b.category === "string" || Number.isInteger(b.escalationLevel) ? await loadStaff() : [];
+    let ticket = await withUser(auth.session.user_id, async (c) => {
       const cur = (
         await c.query(
-          "select metadata, status, priority, assignee_id, assignee_ids, department_codes, escalation_level, sla_status, created_at, resolution_summary, category, subcategory, tags, title, description, studio_code, collected_info, collected_info->'_next' as next_step, iris.sla_clock_start(created_at, metadata) as clock_start from tickets where id = $1 for update",
+          "select metadata, status, priority, assignee_id, assignee_ids, department_codes, escalation_level, sla_status, sla_resolution_target, created_at, resolution_summary, category, subcategory, tags, title, description, studio_code, collected_info, collected_info->'_next' as next_step, iris.sla_clock_start(created_at, metadata) as clock_start from tickets where id = $1 for update",
           [id],
         )
       ).rows[0];
       before = cur ?? null;
       if (!cur) return null;
       prevCategory.category = cur.category;
+      const held = { assigneeId: cur.assignee_id ?? undefined, assigneeIds: cur.assignee_ids ?? [], escalationLevel: cur.escalation_level, collectedInfo: cur.collected_info };
+      const me = auth.session.employee_id;
+      const pastDue = isPastDue({ slaResolutionTarget: cur.sla_resolution_target, slaStatus: cur.sla_status, status: cur.status });
+      if (takeOver !== null) {
+        if (!me) throw Object.assign(new Error("Your login isn't linked to a staff record, so it can't own tickets"), { code: "P0001" });
+        if (auth.session.role === "executive" && !storedOverseers(cur.collected_info).some((o) => o.id === me)) {
+          throw Object.assign(new Error("Only someone overseeing this ticket, a manager or an admin can take it over"), { code: "P0001" });
+        }
+        if (cur.assignee_id === me) throw Object.assign(new Error("This ticket is already yours"), { code: "P0001" });
+        b.assigneeId = me;
+        b.assigneeIds = [me, ...ownersOf(held)];
+      }
       prevCategory.subcategory = cur.subcategory;
       if (!isAdmin && cur.metadata?.lock_assignment && (b.assigneeId !== undefined || b.assigneeIds !== undefined)) {
         throw Object.assign(new Error("Imported legacy tickets can't be reassigned"), { code: "P0001" });
@@ -239,6 +257,7 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
       const nextCategory = (isAdmin && typeof b.category === "string" && b.category.trim()) || cur.category;
       const recategorised = nextCategory !== cur.category;
       const aboutTrainer = isAboutTrainer({ category: nextCategory, collectedInfo: recategorised ? null : cur.collected_info });
+      const watching = storedOverseers(cur.collected_info).filter((o) => o.level <= cur.escalation_level).map((o) => o.id);
       let newRouting: Record<string, unknown> | null = null;
       if (aboutTrainer && (ownersSent || recategorised)) {
         const pick = (k: string, now: string) => (isAdmin && typeof b[k] === "string" && b[k].trim() ? (b[k] as string) : now);
@@ -252,21 +271,22 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
         if (ownersSent && asked.some((x) => !route.allowed.includes(x) && !had.includes(x))) {
           throw Object.assign(new Error(`This is about a trainer, so it can only go to ${allowedSentence(route, staff)}`), { code: "P0001" });
         }
-        let owners = [...new Set(asked)].filter((x) => route.allowed.includes(x));
+        let owners = [...new Set(asked)].filter((x) => route.allowed.includes(x) && (x === b.assigneeId || !watching.includes(x)));
         if (!owners.length) owners = route.owners;
         // A manager handing it on stays a co-owner, or they would lose sight of it mid-save.
         const actor = auth.session.employee_id;
         if (!isAdmin && actor && had.includes(actor) && route.allowed.includes(actor) && !owners.includes(actor)) owners.push(actor);
         const lead = b.assigneeId && owners.includes(b.assigneeId) ? b.assigneeId : cur.assignee_id && owners.includes(cur.assignee_id) ? cur.assignee_id : owners[0];
         set("assignee_id", lead);
-        set("assignee_ids", [lead, ...owners.filter((x) => x !== lead)]);
+        set("assignee_ids", [...new Set([lead, ...owners, ...watching.filter((x) => route.allowed.includes(x))])]);
         if (recategorised) {
           const policy = decideOwnership({ ...about, category: nextCategory, subcategory: null, reporterEmployeeId: null, staff });
           if (policy) newRouting = policyCollectedInfo(policy);
         }
       } else {
         if (b.assigneeId !== undefined) set("assignee_id", b.assigneeId || null);
-        if (Array.isArray(b.assigneeIds)) set("assignee_ids", strList(b.assigneeIds));
+        // Overseers aren't in the owner list people edit, so they are put back here.
+        if (Array.isArray(b.assigneeIds)) set("assignee_ids", [...new Set([...strList(b.assigneeIds), ...watching])]);
       }
 
       // If reassigned and `routing.require_acknowledgment` is enabled, flag acknowledgment required
@@ -318,6 +338,32 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
         await c.query(`update tickets set ${sets.join(", ")} where id = $${vals.length}`, vals);
       }
 
+      const note = async (type: string, text: string) =>
+        void (await c.query(
+          "insert into ticket_activities (ticket_id, activity_type, description, actor_user_id, actor_name) select $1, $2, $3, $4, coalesce((select name from employees where id = $5), $6)",
+          [id, type, text, auth.session.user_id, me, auth.session.email],
+        ));
+      const remember = (info: Record<string, unknown>) =>
+        c.query("update tickets set collected_info = coalesce(collected_info, '{}'::jsonb) || $2::jsonb where id = $1", [id, JSON.stringify(info)]);
+
+      // Handed on after its deadline: the delay stays on the record of whoever had it then.
+      if (ownersSent && pastDue && cur.assignee_id) {
+        const lead = (await c.query("select assignee_id from tickets where id = $1", [id])).rows[0]?.assignee_id;
+        if (lead !== cur.assignee_id) {
+          await remember({ _late_owner: { id: accountableOwner({ ...held, slaResolutionTarget: cur.sla_resolution_target }), target: new Date(cur.sla_resolution_target).toISOString() } });
+        }
+      }
+      if (ownersSent) {
+        // Chosen by a person, so stepping the level down later must not bring back an older owner.
+        await c.query("update tickets set collected_info = collected_info - '_escalation_owners' where id = $1 and collected_info ? '_escalation_owners'", [id]);
+      }
+      if (takeOver !== null) await note("reassigned", `Taken over: ${takeOver}`);
+      if (madeSafe !== null) {
+        if (cur.priority !== "P0") throw Object.assign(new Error("Only critical (P0) tickets are marked safe"), { code: "P0001" });
+        await remember({ _made_safe: { at: new Date().toISOString(), by: auth.session.employee_id ?? auth.session.email, note: madeSafe } });
+        await note("made_safe", `Made safe: ${madeSafe}`);
+      }
+
       // Moved into or out of trainer feedback: the stored rule and escalation order follow.
       if (newRouting) {
         await c.query("update tickets set collected_info = coalesce(collected_info, '{}'::jsonb) || $2::jsonb where id = $1", [id, JSON.stringify(newRouting)]);
@@ -333,6 +379,18 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
       } else if (hasNextStep) {
         const next = cleanNextStep(b.nextStep, { by: "person", status, previous: storedNextStep({ _next: cur.next_step }) });
         if (!next) throw Object.assign(new Error("Say who it's waiting on and what happens next"), { code: "P0001" });
+        // Late, and the owner is answering for it: they say what is holding it up and a new date.
+        if (pastDue && me && ownersOf(held).includes(me)) {
+          if (!next.followUpAt) throw Object.assign(new Error("This ticket is late, so give the date it will be done"), { code: "P0001" });
+          const blocking = typeof b.blocking === "string" && b.blocking.trim() ? b.blocking.trim().slice(0, 500) : next.next;
+          const hours = (await c.query("select value from app_settings where key = 'sla.business_hours'")).rows[0]?.value ?? null;
+          await remember({
+            _late_plan: makeLatePlan({
+              blocking, date: next.followUpAt, by: me, priority: cur.priority, target: cur.sla_resolution_target,
+              previous: latePlan({ collectedInfo: cur.collected_info, slaResolutionTarget: cur.sla_resolution_target }), hours,
+            }),
+          });
+        }
         await c.query("update tickets set collected_info = coalesce(collected_info, '{}'::jsonb) || jsonb_build_object('_next', $2::jsonb) where id = $1", [id, JSON.stringify(next)]);
       }
 
@@ -377,6 +435,41 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
       return fetchTicket(c, id);
     });
     if (!ticket) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    // The automatic "Owners: ..." line in the history would name overseers as owners.
+    if (ownersSent && overseersOf(ticket).length) {
+      const names = ownersOf(ticket).map((x) => staff.find((e) => e.id === x)?.name).filter(Boolean).join(", ");
+      const ticketId = ticket.id;
+      await asSystem((c) =>
+        c.query(
+          `update ticket_activities set description = $2
+            where id = (select id from ticket_activities where ticket_id = $1 and description like 'Owners: %' order by created_at desc limit 1)
+              and created_at > now() - interval '15 seconds'`,
+          [ticketId, `Owners: ${names}`],
+        ),
+      );
+      ticket = (await withUser(auth.session.user_id, (c) => fetchTicket(c, ticketId))) ?? ticket;
+    }
+    // Up a level by hand brings somebody in, down a level or reopened lets them go. The owner
+    // stays. Done as the system: bringing in or removing people changes who can see the ticket.
+    const from = (before as BeforeSnapshot | null)?.escalation_level ?? ticket.escalationLevel;
+    if (from !== ticket.escalationLevel || storedOverseers(ticket.collectedInfo).some((o) => o.level > ticket!.escalationLevel || o.id === ticket!.assigneeId)) {
+      const people = staff.length ? staff : await loadStaff();
+      const was = ticket;
+      ticket = await asSystem(async (c) => {
+        const r = await syncOverseers(c, was.id, from, people);
+        if (r) {
+          await c.query(
+            "insert into ticket_activities (ticket_id, activity_type, description, actor_name) values ($1, 'escalated', $2, 'IRIS')",
+            [was.id, raisedNote(r, people.find((e) => e.id === r.owner)?.name ?? null)],
+          );
+          await c.query(
+            "update escalation_log set escalated_to_employee_id = $2 where id = (select id from escalation_log where ticket_id = $1 order by escalated_at desc limit 1) and escalated_to_employee_id is null",
+            [was.id, r.added?.id ?? null],
+          );
+        }
+        return (await fetchTicket(c, was.id)) ?? was;
+      });
+    }
     if (before) notifyPatchChanges(before, ticket, auth.session);
     // Recategorised by hand: re-read the ticket so its close-out questions fit the new
     // category (until then the keyword rules apply). One small AI call, after the response.

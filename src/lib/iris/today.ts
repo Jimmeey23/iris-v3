@@ -5,6 +5,9 @@
  */
 import type { Ticket } from "./sample-tickets";
 import { followUpLabel } from "./follow-up";
+import { isOverseer, latePlan, updateState } from "./accountability";
+import { istDate } from "./when";
+import type { BusinessHoursMap } from "./sla-calculator";
 import { isDone, nextStepFor, type NextStep } from "./next-step";
 
 export type TodayGroup = "now" | "waiting" | "watch";
@@ -17,6 +20,8 @@ export type TodayOptions = {
   scope: "mine" | "all";
   canAssign: boolean;
   ownerName: (id: string) => string | null;
+  /** Studio hours, for working out when updates are due. */
+  hours?: BusinessHoursMap | null;
   now?: Date;
 };
 
@@ -30,6 +35,8 @@ export function spanLabel(ms: number): string {
   return `${Math.round(h / 24)}d`;
 }
 
+const dayPassed = (day: string, now: Date) => day < istDate(now);
+
 export function buildToday(tickets: readonly Ticket[], o: TodayOptions): Record<TodayGroup, TodayItem[]> {
   const now = o.now ?? new Date();
   const out: Record<TodayGroup, TodayItem[]> = { now: [], waiting: [], watch: [] };
@@ -39,6 +46,10 @@ export function buildToday(tickets: readonly Ticket[], o: TodayOptions): Record<
     const own = t.assigneeId === o.me || Boolean(t.assigneeIds?.includes(o.me));
     if (o.scope === "mine" && !own && !(o.canAssign && !t.assigneeId)) continue;
 
+    const overseeing = isOverseer(t, o.me);
+    const working = own && !overseeing;
+    const plan = latePlan(t);
+    const update = updateState(t, o.ownerName, o.hours, now);
     const step = nextStepFor(t, t.assigneeId ? o.ownerName(t.assigneeId) : null, now);
     const paused = t.slaStatus === "paused";
     const due = !paused && t.slaResolutionTarget ? +new Date(t.slaResolutionTarget) - +now : null;
@@ -50,17 +61,24 @@ export function buildToday(tickets: readonly Ticket[], o: TodayOptions): Record<
     let tier = 9;
     const put = (g: TodayGroup, r: string, n: number) => { group = g; reason = r; tier = n; };
 
-    if (t.priority === "P0") put("now", overdue ? `Critical, and overdue${due !== null && due < 0 ? ` by ${spanLabel(-due)}` : ""}` : "Critical and still open", 0);
+    const owner = (t.assigneeId && o.ownerName(t.assigneeId)) || "the owner";
+    const by = due !== null && due < 0 ? ` by ${spanLabel(-due)}` : "";
+    // Overseeing is a different job: get a plan out of the owner, then clear the way.
+    if (overseeing && overdue && plan && !dayPassed(plan.date, now)) put("waiting", `You're overseeing. ${owner} says it will be done ${followUpLabel(plan.date, now)}: ${plan.blocking}`, 0);
+    else if (overseeing && overdue) put("now", plan ? `You're overseeing. ${owner}'s date has passed` : `You're overseeing. ${owner} hasn't given a new date yet`, t.priority === "P0" ? 0 : 2);
+    else if (t.priority === "P0") put("now", overdue ? `Critical, and overdue${due !== null && due < 0 ? ` by ${spanLabel(-due)}` : ""}` : "Critical and still open", 0);
     else if (!t.assigneeId) put("now", "Nobody owns this yet", 1);
     else if (step.followUp === "late") put("now", `Follow-up was due ${followUpLabel(step.followUpAt!, now)}`, 2);
     else if (step.followUp === "today") put("now", "Follow-up is due today", 2);
     // Overdue, but with a date to wait for: chasing again before then helps nobody.
     else if (step.external && step.followUp === "later") put("waiting", `${step.waiting}. Check back ${followUpLabel(step.followUpAt!, now)}${overdue ? " (overdue)" : ""}`, overdue ? 0 : 1);
-    else if (overdue) put("now", `Overdue${due !== null && due < 0 ? ` by ${spanLabel(-due)}` : ""}`, 3);
+    else if (overdue && working) put("now", plan ? `Overdue${by}. You said it will be done ${followUpLabel(plan.date, now)}` : `Overdue${by}. Say what's holding it up and give a new date`, 3);
+    else if (overdue) put("now", `Overdue${by}`, 3);
     else if (t.status === "escalated") put("now", "Escalated", 3);
     else if (due !== null && due < 24 * HOUR) put("now", `Due in ${spanLabel(due)}`, 4);
-    else if (own && t.requiresAcknowledgment) put("now", "Waiting for you to accept it", 5);
-    else if (own && t.status === "open" && !t.firstResponseAt && t.slaResponseTarget && +new Date(t.slaResponseTarget) < +now && !paused) put("now", "First reply is late", 5);
+    else if (working && update?.late) put("now", update.last ? `Your update is due, last one ${spanLabel(+now - +update.last)} ago` : "Your first update is due", 4);
+    else if (working && t.requiresAcknowledgment) put("now", "Waiting for you to accept it", 5);
+    else if (working && t.status === "open" && !t.firstResponseAt && t.slaResponseTarget && +new Date(t.slaResponseTarget) < +now && !paused) put("now", "First reply is late", 5);
     else if (step.external) put("waiting", step.waiting, 2);
     else if (paused) put("waiting", "Clock is paused", 3);
     else if (t.status === "open") put("watch", due !== null ? `Not started, due in ${spanLabel(due)}` : "Not started", 0);
@@ -68,9 +86,11 @@ export function buildToday(tickets: readonly Ticket[], o: TodayOptions): Record<
 
     const action: TodayAction = !t.assigneeId
       ? { kind: "assign", label: "Assign" }
-      : own && t.requiresAcknowledgment
+      : overseeing
+        ? { kind: "update", label: "Open" }
+      : working && t.requiresAcknowledgment
         ? { kind: "accept", label: "Accept" }
-        : own && t.status === "open"
+        : working && t.status === "open"
           ? { kind: "start", label: "Start" }
           : { kind: "update", label: "Update" };
 
