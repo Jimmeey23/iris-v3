@@ -9,7 +9,7 @@ import { MomenceSearchField, MomenceEntity } from "@/components/iris/momence-sea
 import { IrisLoader } from "@/components/iris/iris-loader";
 import { cn } from "@/lib/utils";
 import { STUDIOS, EMPLOYEES } from "@/lib/iris/types";
-import { generateId, getInitials, getAvatarColor } from "@/lib/iris/utils";
+import { generateId, getAvatarColor } from "@/lib/iris/utils";
 import {
   Sparkles,
   Send,
@@ -36,7 +36,8 @@ import {
   Target,
   Clock,
   TrendingUp,
-  Plus,
+  SquarePen,
+  ArrowUp,
   ArrowDown,
   Square,
   Slash,
@@ -49,7 +50,6 @@ import {
   FileText,
   Download,
   Copy,
-  ChevronDown,
   Printer,
   FileJson,
   FileSpreadsheet,
@@ -60,7 +60,6 @@ import {
   Users,
   History as HistoryIcon,
 } from "lucide-react";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { IrisAvatar } from "@/components/iris/iris-avatar";
 import { Button } from "@/components/ui/button";
 import { api, ticketsApi } from "@/lib/iris/live-data";
@@ -138,6 +137,13 @@ import {
   ExportFormat,
   ExportMeta,
 } from "@/lib/iris/chat-export";
+
+const ICON_BUTTON = "inline-flex items-center justify-center w-8 h-8 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-35 disabled:pointer-events-none transition-colors";
+const FORMAT_ICONS = { txt: Hash, md: FileText, json: FileJson, csv: FileSpreadsheet, html: Printer } as const;
+function FormatIcon({ format }: { format: ExportFormat }) {
+  const Icon = FORMAT_ICONS[format];
+  return <Icon className="w-3.5 h-3.5 text-muted-foreground" />;
+}
 
 export function AIAssistantView() {
   const {
@@ -674,6 +680,31 @@ export function AIAssistantView() {
     starters.shuffle();
     inputRef.current?.focus();
   };
+  /** Throws this chat away (New chat keeps it), with a few seconds to change your mind. */
+  const clearChat = () => {
+    const before = useAppStore.getState();
+    const { aiMessages: messages, aiTranscript: transcript, pendingFiles: files } = before;
+    const who = before.currentUser.userId;
+    dropTurn();
+    clearAIChat();
+    setConversationState(createInitialState());
+    setInput("");
+    addWelcome();
+    starters.shuffle();
+    toast("Chat cleared", {
+      duration: 8000,
+      action: {
+        label: "Undo",
+        onClick: () => {
+          if (useAppStore.getState().currentUser.userId !== who) return; // someone else has signed in
+          dropTurn();
+          archiveChat();
+          useAppStore.getState().restoreChat(messages, transcript as never[]);
+          setPendingFiles(files);
+        },
+      },
+    });
+  };
   const [recents, setRecents] = React.useState<RecentChat[]>([]);
 
   // Notes written from ticket data on this device: instant, no tokens.
@@ -764,29 +795,13 @@ export function AIAssistantView() {
     <div className="flex h-full overflow-hidden">
       {/* Main Chat Area */}
       <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden">
-        {/* Chat Header */}
-        <div className="h-12 border-b border-border flex items-center px-3 sm:px-5 gap-2 sm:gap-3 shrink-0 bg-background min-w-0">
-          <div className="relative shrink-0">
-            <IrisAvatar size={34} className="shadow-[0_4px_14px_-4px_var(--primary)]" />
-            <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-background" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="text-[13px] font-semibold flex items-center gap-2 whitespace-nowrap">
-              IRIS Assistant
-              <span className="hidden sm:flex text-[10px] font-medium text-muted-foreground items-center gap-1">
-                <span className="iris-live-dot" />
-                Online
-              </span>
-            </div>
-            <div className="text-[10px] text-muted-foreground truncate">
-              Claude · live Momence & ticket data
-            </div>
-          </div>
+        {/* Chat header */}
+        <div className="h-12 flex items-center px-3 sm:px-5 gap-2.5 shrink-0 min-w-0">
+          <h1 className="flex-1 min-w-0 truncate text-[13.5px] font-semibold tracking-tight">IRIS Assistant</h1>
+          <div className="flex items-center gap-0.5">
           <DropdownMenu onOpenChange={(open) => { if (open) setRecents(recentChats()); }}>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" aria-label="Recent chats" className="h-8 px-2 text-[12px] shrink-0">
-                <HistoryIcon className="w-3.5 h-3.5 sm:mr-1" /><span className="hidden sm:inline">Recent</span>
-              </Button>
+              <button type="button" aria-label="Recent chats" title="Recent chats" className={ICON_BUTTON}><HistoryIcon className="w-4 h-4" /></button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-72">
               <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">Earlier chats in this tab. Cleared when you sign out.</DropdownMenuLabel>
@@ -808,86 +823,41 @@ export function AIAssistantView() {
               )}
             </DropdownMenuContent>
           </DropdownMenu>
-          {/* Copy chat - dropdown with multiple formats */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="hidden sm:inline-flex h-8 px-2 text-[11px] shrink-0" disabled={aiMessages.length === 0}>
-                {copyStatus === "ok" ? (
-                  <><Check className="w-3 h-3 mr-1 text-emerald-500" /> Copied</>
-                ) : copyStatus === "err" ? (
-                  <><AlertTriangle className="w-3 h-3 mr-1 text-amber-500" /> Failed</>
-                ) : (
-                  <><Copy className="w-3 h-3 sm:mr-1" /> <span className="hidden sm:inline">Copy</span> <ChevronDown className="w-2.5 h-2.5 ml-0.5 opacity-60" /></>
-                )}
-              </Button>
+              <button type="button" aria-label="Copy or download chat" title="Copy or download" className={ICON_BUTTON} disabled={fresh}>
+                {copyStatus === "ok" ? <Check className="w-4 h-4 text-emerald-500" /> : copyStatus === "err" ? <AlertTriangle className="w-4 h-4 text-amber-500" /> : <Download className="w-4 h-4" />}
+              </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-64">
-              <DropdownMenuLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">
-                Copy chat to clipboard
-              </DropdownMenuLabel>
-              <DropdownMenuSeparator />
+            <DropdownMenuContent align="end" className="w-56">
+              <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">Copy chat as</DropdownMenuLabel>
               {EXPORT_FORMATS.filter((f) => f.value !== "html").map((f) => (
-                <DropdownMenuItem
-                  key={f.value}
-                  onClick={() => handleCopyChat(f.value)}
-                  className="text-[12px] flex items-start gap-2 py-2"
-                >
-                  {f.value === "txt" && <Hash className="w-3 h-3 mt-0.5 text-muted-foreground" />}
-                  {f.value === "md" && <FileText className="w-3 h-3 mt-0.5 text-muted-foreground" />}
-                  {f.value === "json" && <FileJson className="w-3 h-3 mt-0.5 text-muted-foreground" />}
-                  {f.value === "csv" && <FileSpreadsheet className="w-3 h-3 mt-0.5 text-muted-foreground" />}
-                  <div className="flex-1 min-w-0">
-                    <div className="font-medium">{f.label}</div>
-                    <div className="text-[10px] text-muted-foreground">{f.description}</div>
-                  </div>
+                <DropdownMenuItem key={f.value} onClick={() => handleCopyChat(f.value)} className="text-[12.5px]">
+                  <FormatIcon format={f.value} />{f.label}
                 </DropdownMenuItem>
               ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-
-          {/* Export chat - dropdown with multiple formats (download / print) */}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="hidden sm:inline-flex h-8 px-2 text-[11px] shrink-0" disabled={aiMessages.length === 0}>
-                <Download className="w-3 h-3 sm:mr-1" /> <span className="hidden sm:inline">Export</span> <ChevronDown className="w-2.5 h-2.5 ml-0.5 opacity-60" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-64">
-              <DropdownMenuLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">
-                Export chat as file
-              </DropdownMenuLabel>
               <DropdownMenuSeparator />
+              <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">Download as</DropdownMenuLabel>
               {EXPORT_FORMATS.map((f) => (
-                <DropdownMenuItem
-                  key={f.value}
-                  onClick={() => handleExportChat(f.value)}
-                  className="text-[12px] flex items-start gap-2 py-2"
-                >
-                  {f.value === "txt" && <Hash className="w-3 h-3 mt-0.5 text-muted-foreground" />}
-                  {f.value === "md" && <FileText className="w-3 h-3 mt-0.5 text-muted-foreground" />}
-                  {f.value === "json" && <FileJson className="w-3 h-3 mt-0.5 text-muted-foreground" />}
-                  {f.value === "html" && <Printer className="w-3 h-3 mt-0.5 text-muted-foreground" />}
-                  {f.value === "csv" && <FileSpreadsheet className="w-3 h-3 mt-0.5 text-muted-foreground" />}
-                  <div className="flex-1 min-w-0">
-                    <div className="font-medium">{f.label}</div>
-                    <div className="text-[10px] text-muted-foreground">{f.description}</div>
-                  </div>
+                <DropdownMenuItem key={f.value} onClick={() => handleExportChat(f.value)} className="text-[12.5px]">
+                  <FormatIcon format={f.value} />{f.label}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
-
-          <Button variant="outline" size="sm" aria-label="New chat" className="h-8 px-2.5 shrink-0 text-[12px]" onClick={newChat} disabled={fresh}>
-            <Plus className="w-3.5 h-3.5 sm:mr-1" /><span className="hidden sm:inline">New chat</span>
-          </Button>
+          <button type="button" aria-label="Clear chat" title="Clear chat" className={cn(ICON_BUTTON, "hover:text-rose-600 hover:bg-rose-500/10")} onClick={clearChat} disabled={fresh}>
+            <Trash2 className="w-4 h-4" />
+          </button>
+          <button type="button" aria-label="New chat" title="New chat (this one stays under Recent)" className={ICON_BUTTON} onClick={newChat} disabled={fresh}>
+            <SquarePen className="w-4 h-4" />
+          </button>
+          </div>
         </div>
-
-        {/* Context Bar - highlights fields as they're identified */}
 
         {/* Messages */}
         <div className="relative flex-1 min-h-0">
         <div ref={scrollRef} onScroll={onScroll} className="h-full overflow-y-auto">
-          <div className="max-w-5xl mx-auto px-5 py-5 space-y-3">
+          <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-4 pb-2 space-y-2.5">
             {aiMessages.map((msg, idx) => (
               <MessageBubble
                 key={msg.id}
@@ -903,7 +873,7 @@ export function AIAssistantView() {
               />
             ))}
             {fresh && starters.list.length > 0 && (
-              <div className="pl-10" {...starters.hold}>
+              <div className="sm:pl-10 pt-2" {...starters.hold}>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {starters.list.slice(0, 4).map((s) => <StarterButton key={s.id} starter={s} onPick={runStarter} />)}
                 </div>
@@ -923,8 +893,8 @@ export function AIAssistantView() {
         </div>
 
         {/* Input */}
-        <div className="border-t border-border bg-background p-4 shrink-0">
-          <div className="max-w-5xl mx-auto">
+        <div className="px-3 sm:px-6 pb-3 sm:pb-4 pt-1 shrink-0">
+          <div className="max-w-4xl mx-auto">
             {/* Momence hint - shown when the latest question expects a Momence
                 search. Encourages the user to use the search field above
                 instead of typing free-text into the regular input. */}
@@ -950,20 +920,20 @@ export function AIAssistantView() {
                 {starters.list.slice(0, 4).map((s) => <StarterButton key={s.id} compact starter={s} onPick={runStarter} />)}
               </div>
             )}
-            <ContextBar state={conversationState} draft={input} intake={[...aiMessages].reverse().find((m) => m.intake && !m.intake.done)?.intake} />
-            {pendingFiles.length > 0 && (
-              <div className="mb-2 flex items-center gap-2 flex-wrap">
-                <FileChips files={pendingFiles} onRemove={(i) => setPendingFiles(pendingFiles.filter((_, x) => x !== i))} />
-                <span className="text-[11px] text-muted-foreground">Send it as is, or add a line. It&apos;s attached to the ticket too.</span>
-              </div>
-            )}
             <div
               data-tour="ai-input"
               onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
               onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); void picker.add(e.dataTransfer.files); } }}
-              className="relative p-1.5 bg-card border border-border rounded-xl focus-within:border-primary/40 transition-colors">
+              className="iris-composer relative rounded-[20px] border border-border bg-card p-2">
               {picker.input}
               {cmdOpen && <CommandMenu items={commands} active={Math.min(cmdAt, Math.max(0, commands.length - 1))} onHover={setCmdAt} onPick={runCommand} />}
+              <ContextBar state={conversationState} draft={input} intake={[...aiMessages].reverse().find((m) => m.intake && !m.intake.done)?.intake} />
+            {pendingFiles.length > 0 && (
+              <div className="px-2 pt-1 pb-1.5 flex items-center gap-2 flex-wrap">
+                <FileChips files={pendingFiles} onRemove={(i) => setPendingFiles(pendingFiles.filter((_, x) => x !== i))} />
+                <span className="text-[11px] text-muted-foreground">Send it as is, or add a line. It&apos;s attached to the ticket too.</span>
+              </div>
+            )}
               <textarea
                 ref={inputRef}
                 aria-label="Message IRIS"
@@ -1003,14 +973,14 @@ export function AIAssistantView() {
                     : "What happened? Type, speak, paste, or add a photo"
                 }
                 rows={1}
-                className="block w-full resize-none bg-transparent border-0 !outline-none !shadow-none text-[13.5px] leading-relaxed py-1.5 px-2 placeholder:text-muted-foreground placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis"
+                className="block w-full resize-none bg-transparent border-0 !outline-none !shadow-none text-[14px] leading-relaxed py-1.5 px-2.5 placeholder:text-muted-foreground placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis"
                 style={{ minHeight: "34px" }}
               />
-              <div className="flex items-center gap-1 mt-0.5">
-              <Button variant="ghost" size="icon" type="button" className="h-8 w-8 shrink-0 rounded-lg" aria-label="Attach a photo, PDF or video" title="Attach a photo, PDF or video" onClick={picker.open}>
+              <div className="flex items-center gap-0.5 mt-1">
+              <Button variant="ghost" size="icon" type="button" className="h-8 w-8 shrink-0 rounded-full text-muted-foreground" aria-label="Attach a photo, PDF or video" title="Attach a photo, PDF or video" onClick={picker.open}>
                 <Paperclip className="w-3.5 h-3.5" />
               </Button>
-              <Button variant="ghost" size="icon" type="button" className="h-8 w-8 shrink-0 rounded-lg" aria-label="Shortcuts" title="Shortcuts (type /)" onClick={() => { setCmdClosed(false); fillInput(cmdOpen ? "" : "/"); }}>
+              <Button variant="ghost" size="icon" type="button" className="h-8 w-8 shrink-0 rounded-full text-muted-foreground" aria-label="Shortcuts" title="Shortcuts (type /)" onClick={() => { setCmdClosed(false); fillInput(cmdOpen ? "" : "/"); }}>
                 <Slash className="w-3.5 h-3.5" />
               </Button>
               <ModePicker />
@@ -1022,19 +992,19 @@ export function AIAssistantView() {
                 type="button"
                 title={dictation.listening ? "Stop voice typing" : "Speak your issue"}
                 aria-pressed={dictation.listening}
-                className={cn("h-8 w-8 shrink-0 rounded-lg", dictation.listening && "bg-red-500/15 text-red-600 animate-pulse")}
+                className={cn("h-8 w-8 shrink-0 rounded-full text-muted-foreground", dictation.listening && "bg-red-500/15 text-red-600 animate-pulse")}
                 onClick={() => (dictation.listening ? dictation.stop() : dictation.start(input))}
                 disabled={isProcessing}
               >
                 <Mic className="w-3.5 h-3.5" />
               </Button>
               {canStop ? (
-                <Button size="icon" variant="outline" className="h-8 w-8 shrink-0 rounded-lg" onClick={() => turnRef.current?.abort()} aria-label="Stop" title="Stop">
+                <Button size="icon" variant="outline" className="ml-1 h-8 w-8 shrink-0 rounded-full" onClick={() => turnRef.current?.abort()} aria-label="Stop" title="Stop">
                   <Square className="w-3 h-3 fill-current" />
                 </Button>
               ) : (
-                <Button size="icon" className="h-8 w-8 shrink-0 rounded-lg" onClick={() => handleSend(input)} aria-label="Send" title="Send (Enter)" disabled={(!input.trim() && !pendingFiles.length) || isProcessing}>
-                  {isProcessing ? <IrisLoader size="sm" /> : <Send className="w-3.5 h-3.5" />}
+                <Button size="icon" className="ml-1 h-8 w-8 shrink-0 rounded-full disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100" onClick={() => handleSend(input)} aria-label="Send" title="Send (Enter)" disabled={(!input.trim() && !pendingFiles.length) || isProcessing}>
+                  {isProcessing ? <IrisLoader size="sm" /> : <ArrowUp className="w-4 h-4" strokeWidth={2.4} />}
                 </Button>
               )}
               </div>
@@ -1055,31 +1025,31 @@ export function AIAssistantView() {
 
 // === CONTEXT BAR - highlights identified fields during conversation ===
 
-const CONTEXT_SLOTS: Array<{ key: string; label: string; tone: string; core?: boolean }> = [
-  { key: "category", label: "Category", tone: "border-violet-500/50 bg-violet-500/10 text-violet-700 dark:text-violet-300", core: true },
-  { key: "subcategory", label: "Sub-category", tone: "border-fuchsia-500/50 bg-fuchsia-500/10 text-fuchsia-700 dark:text-fuchsia-300", core: true },
-  { key: "department", label: "Department", tone: "border-indigo-500/50 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300", core: true },
-  { key: "studio", label: "Studio", tone: "border-sky-500/50 bg-sky-500/10 text-sky-700 dark:text-sky-300", core: true },
-  { key: "location", label: "Location", tone: "border-sky-500/50 bg-sky-500/10 text-sky-700 dark:text-sky-300", core: true },
-  { key: "date", label: "Date", tone: "border-cyan-500/50 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300", core: true },
-  { key: "time", label: "Time", tone: "border-cyan-500/50 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300", core: true },
-  { key: "affectedClient", label: "Member", tone: "border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300", core: true },
-  { key: "contact", label: "Contact", tone: "border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300" },
-  { key: "membership", label: "Membership", tone: "border-yellow-500/50 bg-yellow-500/10 text-yellow-700 dark:text-yellow-300", core: true },
-  { key: "amount", label: "Amount", tone: "border-yellow-500/50 bg-yellow-500/10 text-yellow-700 dark:text-yellow-300" },
-  { key: "trainer", label: "Trainer", tone: "border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300", core: true },
-  { key: "class", label: "Class", tone: "border-lime-500/50 bg-lime-500/10 text-lime-700 dark:text-lime-300", core: true },
-  { key: "equipment", label: "Equipment", tone: "border-teal-500/50 bg-teal-500/10 text-teal-700 dark:text-teal-300" },
-  { key: "priority", label: "Priority", tone: "border-rose-500/50 bg-rose-500/10 text-rose-700 dark:text-rose-300", core: true },
-  { key: "injury", label: "Injury", tone: "border-rose-500/50 bg-rose-500/10 text-rose-700 dark:text-rose-300" },
-  { key: "mood", label: "Mood", tone: "border-orange-500/50 bg-orange-500/10 text-orange-700 dark:text-orange-300", core: true },
-  { key: "clientAsk", label: "Client ask", tone: "border-violet-500/50 bg-violet-500/10 text-violet-700 dark:text-violet-300" },
-  { key: "impact", label: "Impact", tone: "border-pink-500/50 bg-pink-500/10 text-pink-700 dark:text-pink-300" },
-  { key: "actionsTaken", label: "Action taken", tone: "border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" },
-  { key: "recurrence", label: "Pattern", tone: "border-orange-500/50 bg-orange-500/10 text-orange-700 dark:text-orange-300" },
+const CONTEXT_SLOTS: Array<{ key: string; label: string }> = [
+  { key: "category", label: "Category" },
+  { key: "subcategory", label: "Sub-category" },
+  { key: "department", label: "Department" },
+  { key: "studio", label: "Studio" },
+  { key: "location", label: "Location" },
+  { key: "date", label: "Date" },
+  { key: "time", label: "Time" },
+  { key: "affectedClient", label: "Member" },
+  { key: "contact", label: "Contact" },
+  { key: "membership", label: "Membership" },
+  { key: "amount", label: "Amount" },
+  { key: "trainer", label: "Trainer" },
+  { key: "class", label: "Class" },
+  { key: "equipment", label: "Equipment" },
+  { key: "priority", label: "Priority" },
+  { key: "injury", label: "Injury" },
+  { key: "mood", label: "Mood" },
+  { key: "clientAsk", label: "Client ask" },
+  { key: "impact", label: "Impact" },
+  { key: "actionsTaken", label: "Action taken" },
+  { key: "recurrence", label: "Pattern" },
 ];
 
-/** Sits above the input. Slots light up in their own colour as fields are recognised, live while typing. */
+/** What IRIS has recognised so far, live while typing. Takes no space until there is something. */
 function ContextBar({ state, draft, intake }: { state: ConversationState; draft: string; intake?: IntakeState }) {
   const info = state.collectedInfo;
   const str = (v: unknown) => (v === null || v === undefined || v === "" ? undefined : String(v));
@@ -1115,38 +1085,18 @@ function ContextBar({ state, draft, intake }: { state: ConversationState; draft:
   const live = React.useMemo(() => detectLiveContext(draft), [draft]);
   const liveMap = Object.fromEntries(live.map((f) => [f.key, f.value]));
   const slots = CONTEXT_SLOTS.map((s) => ({ ...s, value: liveMap[s.key] ?? known[s.key], isLive: Boolean(liveMap[s.key]) }));
-  const found = slots.filter((s) => s.value).length;
-  const confidence = Math.min(100, Math.max(state.intent.confidenceScore || 0, Math.round((found / 9) * 100)));
-  const visible = slots.filter((s) => s.value || s.core);
+  const visible = slots.filter((s) => s.value);
+  if (!visible.length) return null;
 
   return (
-    <div className="mb-2 flex items-center gap-1.5 flex-nowrap" aria-live="polite">
-      <span className="shrink-0 text-[9px] font-semibold uppercase tracking-wider text-muted-foreground mr-0.5">Context</span>
-      <div className="flex-1 min-w-0 flex items-center gap-1.5 flex-nowrap overflow-x-auto overflow-y-hidden iris-scrollbar pb-0.5 [scrollbar-width:thin]">
+    <div className="flex items-center gap-1 px-1 pb-1.5 overflow-x-auto [scrollbar-width:none]" aria-live="polite" aria-label="Recognised so far">
       {visible.map((s) => (
-        <span
-          key={s.key}
-          className={cn(
-            "shrink-0 whitespace-nowrap inline-flex items-center gap-1 h-6 px-2 rounded-full border text-[10.5px] transition-all duration-300",
-            s.value ? cn(s.tone, "font-medium") : "border-dashed border-border text-muted-foreground/60",
-            s.isLive && "shadow-sm ring-2 ring-offset-0 ring-current/10",
-          )}
-        >
-          {s.value && s.key === "trainer" ? <TrainerAvatar name={s.value} size={16} className="ring-0 -ml-1" /> : s.value ? <CheckCircle2 className="w-2.5 h-2.5" /> : <span className="w-1.5 h-1.5 rounded-full bg-muted-foreground/30" />}
-          <span className={cn(s.value && "opacity-70")}>{s.label}</span>
-          {s.value && <span className="truncate max-w-[140px] font-semibold" title={s.value}>{s.value}</span>}
+        <span key={s.key} title={`${s.label}: ${s.value}`} className={cn("iris-fade-in shrink-0 inline-flex items-center gap-1 h-6 px-2 rounded-md bg-muted text-[11px]", s.isLive && "bg-primary/10")}>
+          {s.key === "trainer" && <TrainerAvatar name={s.value!} size={16} className="ring-0 -ml-1" />}
+          <span className="text-muted-foreground">{s.label}</span>
+          <span className="truncate max-w-[140px] font-medium">{s.value}</span>
         </span>
       ))}
-      </div>
-      <div className="ml-auto flex items-center gap-1.5 shrink-0">
-        <div className="w-14 h-1 rounded-full bg-muted overflow-hidden">
-          <div
-            className={cn("h-full rounded-full transition-all duration-300", confidence >= 75 ? "bg-emerald-500" : confidence >= 40 ? "bg-amber-500" : "bg-rose-500")}
-            style={{ width: `${confidence}%` }}
-          />
-        </div>
-        <span className="text-[9px] font-semibold tabular-nums text-muted-foreground">{confidence}%</span>
-      </div>
     </div>
   );
 }
@@ -1255,44 +1205,66 @@ function MessageBubble({
   }
 
   return (
-    <div id={`msg-${message.id}`} className={cn("group flex gap-2.5 iris-fade-in-up", isUser && "flex-row-reverse")}>
-      {isUser ? (
-        <Avatar className="w-7 h-7 shrink-0 mt-0.5">
-          <AvatarFallback className="bg-muted text-muted-foreground text-[10px] font-semibold">
-            {getInitials(useAppStore.getState().currentUser.name || "You")}
-          </AvatarFallback>
-        </Avatar>
-      ) : (
-        <IrisAvatar size={30} className="mt-0.5" />
-      )}
+    <div id={`msg-${message.id}`} className={cn("group flex gap-3 iris-fade-in-up", isUser && "flex-row-reverse")}>
+      {!isUser && <IrisAvatar size={28} className="mt-0.5 shrink-0" />}
 
       <div className={cn("flex-1 min-w-0", isUser && "flex flex-col items-end")}>
-        {/* Header */}
-        <div className="flex items-baseline gap-2 mb-1">
-          <span className="text-[11px] font-semibold">{isUser ? "You" : "IRIS"}</span>
+        {/* Content bubble */}
+        <div
+          className={cn(
+            "max-w-full",
+            isUser
+              ? "sm:max-w-[80%] rounded-[18px] rounded-br-md bg-primary/12 px-4 py-2.5"
+              : variant === "ticket" || variant === "draft" || variant === "intake"
+              ? "rounded-2xl bg-card border border-border overflow-hidden"
+              : variant === "error"
+              ? "rounded-xl bg-rose-500/8 px-3.5 py-2.5 text-rose-700 dark:text-rose-300"
+              : variant === "info"
+              ? "pt-1 text-muted-foreground"
+              : "pt-1"
+          )}
+        >
+          {variant === "intake" && message.intake ? (
+            <div>
+              {message.content && (
+                <div className="px-4 pt-3 text-[13px] leading-relaxed whitespace-pre-line">{renderRichContent(message.content)}</div>
+              )}
+              <IntakeCard messageId={message.id} state={message.intake} created={message.createdTicket} onCreate={onIntakeCreate!} onSubmit={onIntakeSubmit!} onAskAi={onIntakeAskAi!} />
+            </div>
+          ) : variant === "draft" && message.ticketDraft ? (
+            <AgentDraftCard messageId={message.id} draft={message.ticketDraft} created={message.createdTicket} discarded={message.discarded} superseded={message.superseded} intakeMessageId={message.intakeMessageId} />
+          ) : (
+            <div className={cn("leading-relaxed whitespace-pre-line text-pretty break-words", message.welcome ? "text-[17px] tracking-tight" : "text-[14px]")}>
+              {renderRichContent(message.content)}
+            </div>
+          )}
+        </div>
+
+        {/* Under the message: quiet until pointed at, always there on the latest reply and on touch */}
+        {!message.welcome && <div className={cn("mt-1 flex items-center gap-1.5 min-h-6 transition-opacity", isUser ? "justify-end" : "-ml-0.5", !(isLast && !isUser) && !copyMenuOpen && !message.askAi && "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100")}>
           {!isUser && message.variant !== "error" && message.variant !== "info" && !message.welcome && <SourceBadge source={message.source ?? "rules"} rule={message.rule} />}
           {!isUser && message.askAi && (
             <button
               type="button"
               onClick={() => window.dispatchEvent(new CustomEvent("iris:ask-ai", { detail: message.askAi }))}
-              className="inline-flex items-center gap-0.5 px-1.5 py-px rounded-full text-[9px] font-medium text-violet-600 dark:text-violet-400 hover:bg-violet-500/10"
+              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[11px] font-medium text-primary hover:bg-primary/10"
               title="Not what you needed? Ask the AI agent the same question (uses tokens)"
             >
               <Sparkles className="w-2.5 h-2.5" />Ask AI instead
             </button>
           )}
-          <span className="text-[9px] text-muted-foreground tabular-nums">
+          <span className="text-[10.5px] text-muted-foreground tabular-nums px-0.5">
             {new Date(message.timestamp).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true })}
           </span>
 
           {isUser && onEdit && !message.content.startsWith("Sent ") && (
-            <button type="button" className="iris-msg-action-btn" onClick={() => onEdit(message.content)} title="Put this back in the box to change and send again">
-              <Edit2 className="w-2.5 h-2.5" /> Edit
+            <button type="button" aria-label="Edit message" className="iris-msg-action-btn" onClick={() => onEdit(message.content)} title="Put this back in the box to change and send again">
+              <Edit2 className="w-3 h-3" />
             </button>
           )}
           {message.retry && onRetry && isLast && (
             <button type="button" className="iris-msg-action-btn" onClick={() => onRetry(message)}>
-              <RotateCcw className="w-2.5 h-2.5" /> Try again
+              <RotateCcw className="w-3 h-3" /> Try again
             </button>
           )}
 
@@ -1303,6 +1275,7 @@ function MessageBubble({
                 <button
                   type="button"
                   aria-label="Copy message"
+                  title="Copy"
                   className={cn(
                     "iris-msg-action-btn transition-opacity",
                     copyState === "ok" && "opacity-100",
@@ -1314,7 +1287,7 @@ function MessageBubble({
                   ) : copyState === "err" ? (
                     <><AlertTriangle className="w-2.5 h-2.5" /> Failed</>
                   ) : (
-                    <><Copy className="w-2.5 h-2.5" /> Copy</>
+                    <Copy className="w-3 h-3" />
                   )}
                 </button>
               </DropdownMenuTrigger>
@@ -1342,42 +1315,7 @@ function MessageBubble({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-        </div>
-
-        {/* Content bubble */}
-        <div
-          className={cn(
-            "max-w-full rounded-xl px-3.5 py-2.5",
-            isUser
-              ? "bg-primary text-primary-foreground rounded-tr-sm"
-              : variant === "info"
-              ? "bg-muted/50 border border-border rounded-tl-sm"
-              : variant === "question"
-              ? "bg-card border border-border rounded-tl-sm"
-              : variant === "investigation"
-              ? "bg-muted/50 border border-border rounded-tl-sm"
-              : variant === "ticket" || variant === "draft" || variant === "intake"
-              ? "bg-card border border-border rounded-tl-sm p-0 overflow-hidden"
-              : variant === "error"
-              ? "bg-rose-500/5 border border-rose-500/30 text-rose-700 dark:text-rose-300 rounded-tl-sm"
-              : "bg-card border border-border rounded-tl-sm"
-          )}
-        >
-          {variant === "intake" && message.intake ? (
-            <div>
-              {message.content && (
-                <div className="px-4 pt-3 text-[13px] leading-relaxed whitespace-pre-line">{renderRichContent(message.content)}</div>
-              )}
-              <IntakeCard messageId={message.id} state={message.intake} created={message.createdTicket} onCreate={onIntakeCreate!} onSubmit={onIntakeSubmit!} onAskAi={onIntakeAskAi!} />
-            </div>
-          ) : variant === "draft" && message.ticketDraft ? (
-            <AgentDraftCard messageId={message.id} draft={message.ticketDraft} created={message.createdTicket} discarded={message.discarded} superseded={message.superseded} intakeMessageId={message.intakeMessageId} />
-          ) : (
-            <div className="text-[13px] leading-relaxed whitespace-pre-line">
-              {renderRichContent(message.content)}
-            </div>
-          )}
-        </div>
+        </div>}
 
         {/* Agent activity - compact inline indicator */}
         {message.agentActivity && (
@@ -1588,14 +1526,9 @@ function linkTickets(text: string) {
 
 function ThinkingIndicator() {
   return (
-    <div className="flex gap-2.5 iris-fade-in">
-      <IrisAvatar size={30} thinking />
-      <div className="flex flex-col gap-1">
-        <span className="text-[11px] font-semibold">IRIS</span>
-        <div className="bg-card border border-border rounded-xl rounded-tl-sm px-3.5 py-3">
-          <IrisLoader size="sm" label="Investigating" />
-        </div>
-      </div>
+    <div className="flex items-center gap-3 iris-fade-in" role="status">
+      <IrisAvatar size={28} thinking />
+      <IrisLoader size="sm" label="Looking into it" />
     </div>
   );
 }
