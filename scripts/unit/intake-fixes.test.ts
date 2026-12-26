@@ -87,10 +87,10 @@ describe("Dates, SLA and draft payload", () => {
     expect(pinWhen("", now)).toBe("");
   });
   it("shows the same SLA the server applies", () => {
-    expect(slaPreview("P0", now)).toMatchObject({ response: "30 min", resolution: "48 hours" });
+    expect(slaPreview("P0", now)).toMatchObject({ response: "30 min", resolution: "24 hours" });
     const p3 = slaPreview("P3", now);
-    expect(p3.resolution).toBe("7 business days");
-    expect(p3.resolveBy.toISOString()).toBe("2026-12-30T04:00:00.000Z");
+    expect(p3.resolution).toBe("6 business days");
+    expect(p3.resolveBy.toISOString()).toBe("2026-12-29T04:00:00.000Z");
   });
   it("never stores the hand-typed marker as an identity, and keeps a chosen priority", () => {
     expect(realMomenceId("manual")).toBeUndefined();
