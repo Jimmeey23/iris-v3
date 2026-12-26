@@ -1,8 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ArrowRight, BookOpen, CalendarCheck, PenLine, RefreshCw, Search, Sparkles } from "lucide-react";
-import { KNOWLEDGE_ARTICLES } from "@/lib/iris/knowledge-base-data";
+import { ArrowRight, PenLine, RefreshCw } from "lucide-react";
 import { ALL_TICKETS } from "@/lib/iris/sample-tickets";
 import { studioHours } from "@/lib/iris/sla-display";
 import { useAppStore } from "@/lib/iris/store";
@@ -24,7 +23,6 @@ export function chatContext(): ChatContext {
     studios: chatStudio ? [chatStudio] : relevantStudios(user, ALL_TICKETS),
     studioName: shortStudio,
     ownerName,
-    articles: KNOWLEDGE_ARTICLES,
     now: new Date(),
   };
 }
@@ -57,14 +55,7 @@ export function useStarters(n: number, live: boolean) {
   const swappedAt = React.useRef(0);
 
   const shuffle = React.useCallback(() => {
-    // In fours (one group each for the chat and the panel beside it), so each is a mix.
-    const pool = starterPool(chatContext());
-    const next: Starter[] = [];
-    while (next.length < n) {
-      const more = pickStarters(pool, Math.min(4, n - next.length), { recent: readSeen("starters"), not: next });
-      if (!more.length) break;
-      next.push(...more);
-    }
+    const next = pickStarters(starterPool(chatContext()), n, { recent: readSeen("starters") });
     noteSeen("starters", next.map((s) => s.id), 16);
     setList(next);
   }, [n]);
@@ -100,15 +91,12 @@ export function useStarters(n: number, live: boolean) {
   return { list, shuffle, hold, settled };
 }
 
-const ICON = { yours: CalendarCheck, report: PenLine, ask: Search, guide: BookOpen } as const;
-
 export function StarterButton({ starter, onPick, compact }: { starter: Starter; onPick: (s: Starter) => void; compact?: boolean }) {
-  const Icon = starter.ai ? Sparkles : ICON[starter.group];
   return (
     <button
       type="button"
       onClick={() => onPick(starter)}
-      title={starter.ai ? `${starter.label} (uses AI)` : starter.label}
+      title={starter.label}
       className={cn(
         "iris-fade-in group flex items-center gap-2 min-w-0 text-left font-medium transition-colors focus-visible:outline-2 focus-visible:outline-primary",
         compact
@@ -116,7 +104,7 @@ export function StarterButton({ starter, onPick, compact }: { starter: Starter; 
           : "w-full min-h-10 px-3 py-2 rounded-xl border border-border/70 text-[12.5px] hover:border-primary/40 hover:bg-muted/60",
       )}
     >
-      <Icon className="w-3.5 h-3.5 shrink-0 text-primary" />
+      <PenLine className="w-3.5 h-3.5 shrink-0 text-primary" />
       <span className={cn("flex-1 min-w-0", compact ? "truncate" : "line-clamp-2 leading-snug")}>{starter.label}</span>
       {!compact && <ArrowRight className="w-3.5 h-3.5 shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity" />}
     </button>

@@ -1,32 +1,22 @@
 /**
  * The assistant's opening line and quick starts. Both are worked out from the person's own
- * tickets, role, studio and the time of day, and avoid what they were shown last.
+ * tickets and studio, and avoid what they were shown last. Quick starts only ever begin a new
+ * ticket: tapping one fills the message box, so nothing is sent and no AI is used.
  * Pure: the clock and the randomness are passed in.
  */
-import { bestArticle, keyTerms } from "./answer-intents";
-import type { KnowledgeArticle } from "./knowledge-base/compose";
 import type { Ticket } from "./sample-tickets";
 import type { CurrentUser } from "./store";
 import type { TodayGroup, TodayItem } from "./today";
 import { istDate } from "./when";
 
-export type StarterAction =
-  | { kind: "ticket"; id: string }
-  | { kind: "send"; text: string }
-  | { kind: "fill"; text: string }
-  | { kind: "article"; id: string }
-  | { kind: "command"; id: "plan" | "handover" };
-
 export type Starter = {
   id: string;
-  group: "yours" | "report" | "ask" | "guide";
-  /** Only one of a family is shown at a time. */
+  /** The type of issue. Shown once at a time, whichever studio it is for. */
   family: string;
   label: string;
-  act: StarterAction;
+  /** Put in the message box for the person to finish. */
+  fill: string;
   weight: number;
-  /** Answered by the AI agent, so it uses tokens. */
-  ai?: boolean;
 };
 
 export type ChatContext = {
@@ -38,7 +28,6 @@ export type ChatContext = {
   studios: string[];
   studioName: (code: string) => string;
   ownerName: (id: string) => string | null;
-  articles: readonly KnowledgeArticle[];
   now: Date;
 };
 
@@ -108,92 +97,44 @@ export function greeting(c: ChatContext, last: string | null = null, rand: Rand 
 
 /** Ticket types that are routine workflows, not problems anyone reports. */
 const PROCESS_TYPES = /lead capture|tracking|enquir|inquir|\bsop\b|survey|request for|onboarding|reporting|data entry|follow-up post|assessment/i;
-const FALLBACK = ["Air conditioning", "Sound system", "Class credits", "Payment"];
+/** Everyday problems that fill the list out where a studio hasn't reported many kinds yet. */
+const EVERYDAY = ["Air conditioning", "Sound system", "Class credits", "Payment", "Booking", "Equipment", "Water leak", "Cleanliness", "Lost item", "Late class start", "Member complaint", "Injury", "Lighting", "Washroom", "Check-in", "Refund"];
 
 /** What gets reported most at a studio, last 90 days. Type names only: titles can hold people's names. */
-function commonTypes(c: ChatContext, studio: string | null, n = 6): Array<{ name: string; n: number; trainer: boolean }> {
-  const m = new Map<string, { score: number; n: number; trainer: boolean }>();
+function commonTypes(c: ChatContext, studio: string | null, n = 10): string[] {
+  const m = new Map<string, number>();
   for (const t of c.tickets) {
     const name = t.subcategory?.trim();
     if (!name || !real(t) || (studio && t.studioCode !== studio) || +c.now - +new Date(t.createdAt) > 90 * DAY) continue;
     if (PROCESS_TYPES.test(`${t.category} ${name}`)) continue;
-    const g = m.get(name) ?? { score: 0, n: 0, trainer: /trainer|instructor/i.test(`${t.category} ${name}`) };
-    g.score += t.priority === "P3" ? 0.5 : 1;
-    g.n++;
-    m.set(name, g);
+    m.set(name, (m.get(name) ?? 0) + (t.priority === "P3" ? 0.5 : 1));
   }
-  const top = [...m.entries()].sort((a, b) => b[1].score - a[1].score).slice(0, n).map(([name, g]) => ({ name, n: g.n, trainer: g.trainer }));
-  for (const name of FALLBACK) if (top.length < 4) top.push({ name, n: 0, trainer: false });
-  return top;
+  return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(([name]) => name);
 }
 
 export function starterPool(c: ChatContext): Starter[] {
-  const out: Starter[] = [];
-  const add = (s: Starter) => out.push(s);
-  const manages = c.user.tier !== "executive";
-  const h = hourIst(c.now);
-
-  for (const i of c.today.now.slice(0, 5)) {
-    add({ id: `open:${i.ticket.id}`, group: "yours", family: `t:${i.ticket.id}`, weight: 3, label: `${i.action.label} ${i.ticket.ticketId}: ${clip(i.ticket.title, 42)}`, act: { kind: "ticket", id: i.ticket.id } });
-  }
-  for (const t of c.tickets.filter((x) => real(x) && isOpen(x) && x.reporterId === c.user.id && x.assigneeId !== c.user.id).slice(0, 3)) {
-    add({ id: `mine:${t.id}`, group: "yours", family: "reported", weight: 2, label: `Where is my report ${t.ticketId}?`, act: { kind: "send", text: t.ticketId } });
-  }
-  if (c.today.now.length + c.today.waiting.length + c.today.watch.length) {
-    add({ id: "plan", group: "yours", family: "plan", weight: h < 13 ? 4 : 1.5, label: "Plan my day", act: { kind: "command", id: "plan" } });
-    add({ id: "my-open", group: "yours", family: "my-open", weight: 1, label: "My open tickets", act: { kind: "send", text: "My open tickets" } });
-  }
-
   const studios: Array<string | null> = c.studios.length ? c.studios : [null];
-  studios.forEach((code, rank) => {
+  return studios.flatMap((code, rank) => {
     const near = 1 / (rank + 1); // their main studio comes up most
     const at = code ? ` at ${c.studioName(code)}` : "";
-    const here = c.tickets.filter((t) => real(t) && isOpen(t) && (!code || t.studioCode === code));
-    const key = code ?? "all";
-
-    for (const type of commonTypes(c, code)) {
-      add({ id: `report:${key}:${type.name}`, group: "report", family: `type:${type.name}`, weight: 2 * near, label: `Report: ${type.name}${at}`, act: { kind: "fill", text: `${type.name}${at}: ` } });
-      if (type.n >= 3 && !type.trainer) {
-        add({ id: `before:${key}:${type.name}`, group: "ask", family: "history", weight: 1.5 * near, label: `Past ${type.name} fixes${at}`, act: { kind: "send", text: `Any similar ${type.name} issues${at} before?` } });
-      }
-      const guide = type.n ? bestArticle([...c.articles], keyTerms(type.name))?.article : null;
-      if (guide) add({ id: `guide:${guide.id}`, group: "guide", family: "guide", weight: 1.5 * near, label: `Guide: ${clip(guide.title, 48)}`, act: { kind: "article", id: guide.id } });
-    }
-
-    const late = here.filter((t) => isLate(t, c.now)).length;
-    if (late) add({ id: `late:${key}`, group: "ask", family: "late", weight: (manages ? 3 : 1) * near, label: `${late} overdue ticket${late === 1 ? "" : "s"}${at}`, act: { kind: "send", text: `Overdue tickets${at}` } });
-    const unowned = here.filter((t) => !t.assigneeId).length;
-    if (manages && unowned) add({ id: `unowned:${key}`, group: "ask", family: "unowned", weight: 3 * near, label: `${unowned} ticket${unowned === 1 ? "" : "s"} with no owner${at}`, act: { kind: "send", text: `Unassigned tickets${at}` } });
-    if (manages && here.length >= 3) {
-      add({ id: `sum:${key}`, group: "ask", family: "summary", weight: 2 * near, ai: true, label: `Summarise what's open${at}`, act: { kind: "send", text: `Summarise the open tickets${at}: what to fix first, and what keeps repeating` } });
-    }
-    add({ id: `week:${key}`, group: "ask", family: "week", weight: 1 * near, label: `This week's tickets${at}`, act: { kind: "send", text: `How many tickets this week${at}?` } });
-    const day = h >= 17 ? "tomorrow" : "today";
-    add({ id: `classes:${key}`, group: "ask", family: "classes", weight: 2 * near, label: `Classes ${day}${at}`, act: { kind: "send", text: `Classes ${day}${at}` } });
+    const common = commonTypes(c, code);
+    const known = new Set(common.map((x) => x.toLowerCase()));
+    const make = (name: string, weight: number): Starter => ({
+      id: `report:${code ?? "all"}:${name}`, family: name.toLowerCase(), weight: weight * near, label: `Report: ${name}${at}`, fill: `${name}${at}: `,
+    });
+    return [...common.map((x) => make(x, 3)), ...EVERYDAY.filter((x) => !known.has(x.toLowerCase())).map((x) => make(x, 1))];
   });
-
-  add({ id: "handover", group: "ask", family: "handover", weight: h >= 16 ? 4 : 1, label: "Write a handover note", act: { kind: "command", id: "handover" } });
-  add({ id: "member", group: "ask", family: "member", weight: 1.5, label: "Look up a member", act: { kind: "fill", text: "Find member " } });
-  return out;
 }
 
-/** A varied handful: not what was shown recently, one per family, no group taking over. */
+/** A varied handful: one per type of issue, and nothing shown recently while there are others. */
 export function pickStarters(pool: Starter[], n: number, o: { recent?: string[]; not?: Starter[]; rand?: Rand } = {}): Starter[] {
   const rand = o.rand ?? Math.random;
   const recent = new Set(o.recent);
-  const not = o.not ?? [];
-  const ranked = pool
-    .filter((s) => !not.some((x) => x.id === s.id || x.family === s.family))
+  const used = new Set(o.not?.map((s) => s.family));
+  return pool
     .map((s) => ({ s, seen: recent.has(s.id) ? 1 : 0, key: rand() ** (1 / s.weight) })) // weighted shuffle
     .sort((a, b) => a.seen - b.seen || b.key - a.key)
-    .map((x) => x.s);
-  const out: Starter[] = [];
-  for (const cap of [Math.ceil(n / 2), n]) {
-    for (const s of ranked) {
-      if (out.length >= n) break;
-      if (out.some((x) => x.id === s.id || x.family === s.family) || out.filter((x) => x.group === s.group).length >= cap) continue;
-      out.push(s);
-    }
-  }
-  return out;
+    .map((x) => x.s)
+    .filter((s) => !used.has(s.family) && used.add(s.family))
+    .slice(0, n);
 }
