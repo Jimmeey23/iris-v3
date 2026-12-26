@@ -5,23 +5,25 @@ import { useAppStore } from "@/lib/iris/store";
 import { ticketsApi } from "@/lib/iris/live-data";
 import { toast } from "sonner";
 import { ALL_TICKETS, type Ticket, getAssignee, getReporter, getStudio, getDepartment, isOwner as isTicketOwner } from "@/lib/iris/sample-tickets";
-import { EMPLOYEES, DEPARTMENTS, STATUS_CONFIG, type TicketStatus } from "@/lib/iris/types";
+import { EMPLOYEES, EMPLOYEE_MAP, DEPARTMENTS, STATUS_CONFIG, type TicketStatus } from "@/lib/iris/types";
 import { followUpLabel } from "@/lib/iris/follow-up";
 import { nextStepFor } from "@/lib/iris/next-step";
-import { spanLabel } from "@/lib/iris/today";
+import { ownerOptions } from "@/lib/iris/owner-options";
+import { isAboutTrainer } from "@/lib/iris/trainer-routing";
 import { areaOf } from "@/lib/iris/ticket-subject";
 import { isInfoOnlyTicket } from "@/lib/iris/resolution-questions";
 import { formatRelativeTime, formatDateTime } from "@/lib/iris/utils";
 import { cn } from "@/lib/utils";
-import { PriorityBadge, SLAProgressBar } from "../badges";
+import { PriorityBadge } from "../badges";
 import { MultiSelect } from "../multi-select";
-import { BreachRiskBadge, RecurrenceBadge } from "../smart-badges";
+import { RecurrenceBadge } from "../smart-badges";
 import { MomenceContextPanel } from "../momence-member-panel";
 import { AIResolutionSuggestions } from "../ai-resolution-suggestions";
 import { AdminTicketControls } from "../admin-ticket-controls";
 import { EscalationLadder } from "../escalation-ladder";
 import { RecurrencePanel } from "../recurrence-panel";
 import { FormattedText } from "../formatted-text";
+import { TicketClock } from "../ticket-clock";
 import { TicketAiCard } from "../ticket-ai-card";
 import { StepList, TicketDetailsCard } from "../ticket-details-card";
 import { LinkTicketDialog } from "../link-ticket-dialog";
@@ -35,6 +37,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ArrowLeft, BellRing, CalendarClock, CheckCircle2, Clock, ListChecks, Paperclip, PauseCircle, PlayCircle, ShieldCheck } from "lucide-react";
+
+const TAB =
+  "h-full flex-none rounded-none border-0 border-b-2 border-transparent px-0 text-[13.5px] max-sm:text-[13px] text-muted-foreground hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none dark:data-[state=active]:border-primary dark:data-[state=active]:bg-transparent";
 
 export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
   const { selectTicket, closeTicket, currentUser } = useAppStore();
@@ -170,6 +175,13 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
     await ticketsApi.comment(ticket.id, `[sla extension] Added ${hours} hours. Reason: ${reason || "Not specified"}`, true, true).catch(() => {});
   };
   const department = getDepartment(ticket);
+  const ownerNames = [primaryOwner, ...ownerIds.filter((x) => x !== primaryOwner)]
+    .map((x) => (x ? EMPLOYEE_MAP[x]?.name ?? (x === ticket.assigneeId ? assignee?.name : null) : null))
+    .filter(Boolean)
+    .join(", ");
+  const { people, limited } = ownerOptions(ticket);
+  // People already on it stay listed, so an old owner can be seen and taken off.
+  const pickable = [...people, ...ownerIds.filter((x) => !people.some((e) => e.id === x)).map((x) => EMPLOYEE_MAP[x]).filter(Boolean)];
   const done = status === "resolved" || status === "closed";
   const step = nextStepFor({ ...ticket, status }, assignee?.name ?? null);
   const mustAccept = !infoOnly && !readOnly && !done && Boolean(ticket.requiresAcknowledgment) && !ticket.acknowledgedAt;
@@ -183,31 +195,30 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
     <div className="h-full flex flex-col">
       {/* Always in view: which ticket this is and how to leave it. */}
       <header className="border-b border-border bg-background/80 backdrop-blur-xl">
-        <div className="px-4 sm:px-6 py-3 max-w-[1400px] mx-auto flex items-start gap-3">
+        <div className="px-4 sm:px-6 py-4 max-w-[1320px] mx-auto flex items-start gap-3">
           <Button variant="ghost" size="sm" className="h-8 px-2 text-[12px] shrink-0" onClick={closeTicket}>
             <ArrowLeft className="w-4 h-4" />
             <span className="max-sm:sr-only">Back</span>
           </Button>
           <div className="min-w-0 flex-1">
-            <h1 className="text-[17px] font-semibold leading-snug tracking-tight [overflow-wrap:anywhere]">{ticket.title}</h1>
-            <p className="text-[11.5px] text-muted-foreground mt-0.5">
-              <span className="font-mono">{ticket.ticketId}</span> · Reported {formatRelativeTime(ticket.createdAt)}
-              {reporter ? ` by ${reporter.name}` : ""}
-            </p>
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0 max-sm:flex-col max-sm:items-end">
-            <RecurrenceBadge ticket={ticket} />
-            {!infoOnly && <PriorityBadge priority={ticket.priority} />}
+            <h1 className="text-[18px] sm:text-[22px] font-semibold leading-tight tracking-[-0.015em] text-balance [overflow-wrap:anywhere]">{ticket.title}</h1>
+            <div className="mt-1.5 flex items-center gap-x-2.5 gap-y-1 flex-wrap text-[12.5px] text-muted-foreground">
+              <span className="font-medium text-foreground tabular-nums">{ticket.ticketId}</span>
+              {!infoOnly && <PriorityBadge priority={ticket.priority} />}
+              <RecurrenceBadge ticket={ticket} className="text-[11.5px] font-medium" />
+              <span>Reported {formatRelativeTime(ticket.createdAt)}{reporter ? ` by ${reporter.name}` : ""}</span>
+            </div>
           </div>
         </div>
       </header>
 
       <div className="flex-1 overflow-y-auto overflow-x-hidden iris-scrollbar">
-        <div className="px-4 sm:px-6 py-4 max-w-[1400px] mx-auto space-y-4 min-w-0">
+        <div className="px-4 sm:px-6 py-5 max-w-[1320px] mx-auto space-y-5 min-w-0">
           {/* Where it stands, what happens next, and who, when, where. */}
-          <section aria-label="Where this ticket stands" className="iris-card overflow-hidden">
-            <div className="p-4 sm:p-5">
-              <div className="flex items-center gap-2 flex-wrap mb-2">
+          <section aria-label="Where this ticket stands" className="iris-sheet overflow-hidden">
+            <div className="px-5 sm:px-6 py-5 lg:flex lg:items-end lg:justify-between lg:gap-8">
+              <div className="min-w-0 max-w-[72ch]">
+              <div className="flex items-center gap-2.5 flex-wrap mb-2.5">
                 <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-semibold", infoOnly ? "bg-indigo-500/10 text-indigo-600 dark:text-indigo-300" : cn(look.bg, look.text))}>
                   <span className={cn("w-1.5 h-1.5 rounded-full", infoOnly ? "bg-indigo-500" : look.dot)} aria-hidden />
                   {infoOnly ? "For information only" : look.label}
@@ -222,7 +233,7 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
               </div>
               {done ? (
                 <>
-                  {!infoOnly && <p className="text-[16px] font-semibold leading-snug">{step.waiting}</p>}
+                  {!infoOnly && <p className="text-[20px] font-semibold leading-snug tracking-[-0.01em]">{step.waiting}</p>}
                   {ticket.resolutionSummary ? (
                     <div className="mt-2">
                       {editingSummary !== null ? (
@@ -251,16 +262,19 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
                 </>
               ) : (
                 <>
-                  {!infoOnly && <p className="text-[16px] font-semibold leading-snug [overflow-wrap:anywhere]">{step.waiting}</p>}
-                  <p className="mt-0.5 text-[13.5px] text-foreground/85 [overflow-wrap:anywhere]">
+                  {!infoOnly && <p className="text-[20px] font-semibold leading-snug tracking-[-0.01em] [overflow-wrap:anywhere]">{step.waiting}</p>}
+                  <p className="mt-1 text-[14px] leading-relaxed text-foreground/85 [overflow-wrap:anywhere]">
                     {!infoOnly && <span className="text-muted-foreground">Next: </span>}
                     {step.next}
                   </p>
                 </>
               )}
 
+              {readOnly && <p className="mt-3 text-[12.5px] text-muted-foreground">Imported from the previous system. Read-only, but you can still add notes.</p>}
+              </div>
+
               {!infoOnly && !readOnly && !done && (
-                <div data-tour="ticket-actions" className="mt-4 flex items-center gap-2 flex-wrap">
+                <div data-tour="ticket-actions" className="mt-4 lg:mt-0 lg:max-w-[480px] lg:justify-end shrink-0 flex items-center gap-2 flex-wrap">
                   {mustAccept ? (
                     <Button size="sm" className="h-9" disabled={busy} onClick={accept}><CheckCircle2 className="w-4 h-4" />Accept ticket</Button>
                   ) : status === "open" || status === "awaiting_response" ? (
@@ -277,25 +291,34 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
                       {slaPaused ? <PlayCircle className="w-4 h-4" /> : <PauseCircle className="w-4 h-4" />}{slaPaused ? "Resume clock" : "Pause clock"}
                     </Button>
                   )}
-                  {!canResolve && <span className="text-[11.5px] text-muted-foreground">Only the owner, their manager or an admin can resolve this.</span>}
+                  {!canResolve && <span className="text-[12px] text-muted-foreground lg:text-right">Only the owner, their manager or an admin can resolve this.</span>}
                 </div>
               )}
-              {readOnly && <p className="mt-3 text-[12px] text-muted-foreground">Imported from the previous system. Read-only, but you can still add notes.</p>}
             </div>
-            <dl className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-border border-t border-border [&>div]:bg-card [&>div]:px-4 sm:[&>div]:px-5 [&>div]:py-3">
-              <Fact label="Owner">{assignee?.name ?? "Nobody yet"}{ownerIds.length > 1 ? ` +${ownerIds.length - 1}` : ""}</Fact>
-              {infoOnly || done ? (
+            {!infoOnly && !ticket.legacy && (
+              <TicketClock
+                ticket={ticket}
+                paused={slaPaused}
+                done={done}
+                busy={busy}
+                canAcknowledge={!ticket.firstResponseAt && !mustAccept && !readOnly && !done}
+                onAcknowledge={() => void save({ acknowledge: true }, "First reply recorded")}
+              />
+            )}
+            <dl className="grid grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-4 border-t border-border bg-muted/30 px-5 sm:px-6 py-4">
+              <Fact label={ownerIds.length > 1 ? "Owners" : "Owner"}>{ownerNames || "Nobody yet"}</Fact>
+              <Fact label="Where">{[studio?.name, areaOf(ticket)].filter(Boolean).join(", ") || "Not given"}</Fact>
+              <Fact label={ticket.affectedClient ? "Member" : "Type"}>{ticket.affectedClient ?? ticket.subcategory ?? ticket.category ?? "Uncategorised"}</Fact>
+              {infoOnly || ticket.legacy ? (
                 <Fact label={infoOnly ? "Shared" : "Finished"}>{formatDateTime(infoOnly ? ticket.createdAt : ticket.resolvedAt ?? ticket.updatedAt)}</Fact>
               ) : (
-                <Fact label="Fix by"><DueValue target={ticket.slaResolutionTarget} paused={slaPaused} breached={ticket.slaStatus === "breached"} /></Fact>
+                <Fact label="Team">{department?.name ?? "Not set"}</Fact>
               )}
-              <Fact label="Where">{[studio?.name, areaOf(ticket)].filter(Boolean).join(" · ") || "Not given"}</Fact>
-              <Fact label={ticket.affectedClient ? "Member" : "Type"}>{ticket.affectedClient ?? ticket.subcategory ?? ticket.category ?? "Uncategorised"}</Fact>
             </dl>
           </section>
 
-          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,320px)] gap-4">
-            <div className="space-y-4 min-w-0">
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,340px)] gap-5 items-start">
+            <div className="space-y-5 min-w-0">
               <TicketUpdateBox
                 ticket={ticket}
                 notesOnly={done || infoOnly || Boolean(ticket.legacy)}
@@ -306,37 +329,37 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
               {/* Bike / microphone recurrence check: outcome buttons, or the schedule on the original */}
               {!infoOnly && <RecurrencePanel key={`${ticket.id}:${ticket.status}`} ticketId={ticket.id} readOnly={readOnly} />}
 
-              <Tabs value={activeTab} onValueChange={setActiveTab}>
-                <TabsList className="h-10 w-full sm:w-auto">
-                  <TabsTrigger value="issue" className="text-[12.5px] px-3 max-sm:px-2 max-sm:text-[12px]">What happened</TabsTrigger>
-                  <TabsTrigger value="history" className="text-[12.5px] px-3 max-sm:px-2 max-sm:text-[12px]">Updates{notes ? ` (${notes})` : ""}</TabsTrigger>
-                  {!infoOnly && <TabsTrigger value="fix" className="text-[12.5px] px-3 max-sm:px-2 max-sm:text-[12px]">How to fix it</TabsTrigger>}
+              <Tabs value={activeTab} onValueChange={setActiveTab} className="iris-sheet overflow-hidden gap-0">
+                <TabsList className="h-12 w-full justify-start sm:justify-start gap-6 max-sm:gap-4 rounded-none border-b border-border bg-transparent p-0 px-5 sm:px-6">
+                  <TabsTrigger value="issue" className={TAB}>What happened</TabsTrigger>
+                  <TabsTrigger value="history" className={TAB}>Updates{notes ? ` (${notes})` : ""}</TabsTrigger>
+                  {!infoOnly && <TabsTrigger value="fix" className={TAB}>How to fix it</TabsTrigger>}
                 </TabsList>
 
-                <TabsContent value="issue" className="mt-3 space-y-4">
+                <TabsContent value="issue" className="iris-sheet-parts">
                   <TicketAiCard
                     ticketId={ticket.id}
                     info={ticket.collectedInfo}
                     currentCategory={`${ticket.category}${ticket.subcategory ? ` › ${ticket.subcategory}` : ""}`}
                     readOnly={readOnly}
                   />
-                  {files.length > 0 && <TicketFiles files={files} />}
+                  {files.length > 0 && <div className="px-5 sm:px-6 py-4"><TicketFiles files={files} /></div>}
                   <TicketDetailsCard
                     ticket={ticket}
                     reporter={reporter ? [reporter.name, reporter.role].filter(Boolean).join(", ") : null}
-                    where={[studio?.name, areaOf(ticket)].filter(Boolean).join(" · ") || null}
+                    where={[studio?.name, areaOf(ticket)].filter(Boolean).join(", ") || null}
                     readOnly={readOnly}
                   />
                   {(ticket.clientMomenceId || ticket.bookingId) && <MomenceContextPanel clientMomenceId={ticket.clientMomenceId} bookingId={ticket.bookingId} />}
                   {infoOnly && ticket.investigationNotes && <Panel title="IRIS notes"><FormattedText text={ticket.investigationNotes} className="text-[13px]" /></Panel>}
                 </TabsContent>
 
-                <TabsContent value="history" className="mt-3">
+                <TabsContent value="history">
                   <TicketTimeline ticket={ticket} isAdmin={isAdmin} />
                 </TabsContent>
 
                 {!infoOnly && (
-                  <TabsContent value="fix" className="mt-3 space-y-4">
+                  <TabsContent value="fix" className="iris-sheet-parts">
                     {ticket.recommendedResolution && (
                       <Panel title="Recommended steps" icon={ListChecks}>
                         <StepList text={ticket.recommendedResolution} />
@@ -350,8 +373,9 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
             </div>
 
             {/* Reference and controls: every card shrinks to the column and long text wraps. */}
-            <aside aria-label="Ticket details" className="space-y-4 min-w-0 max-w-full [overflow-wrap:anywhere] [&>*]:min-w-0 [&>*]:max-w-full">
-              <div className="iris-card p-4 sm:p-5 space-y-3">
+            <aside aria-label="Ticket details" className="iris-sheet min-w-0 max-w-full [overflow-wrap:anywhere]">
+              <div className="iris-sheet-parts [&>*]:min-w-0 [&>*]:max-w-full">
+              <div className="iris-card p-5 space-y-3.5">
                 <h2 className="text-[14px] font-semibold">People and status</h2>
                 {!infoOnly && (
                   <Control label="Status">
@@ -388,8 +412,9 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
                     onPrimaryChange={ownerIds.length > 1 ? makePrimaryOwner : undefined}
                     disabled={assignmentLocked || busy}
                     placeholder="Unassigned"
-                    options={EMPLOYEES.map((e) => ({ value: e.id, label: e.name, hint: e.role }))}
+                    options={pickable.map((e) => ({ value: e.id, label: e.name, hint: e.role }))}
                   />
+                  {limited && !assignmentLocked && <p className="text-[12px] text-muted-foreground mt-1.5">{limited}</p>}
                   {ticket.assignmentLocked && !isAdmin && <p className="text-[11px] text-muted-foreground mt-1">Imported ticket: owners are locked.</p>}
                 </Control>
                 <Control label="Departments">
@@ -406,24 +431,14 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
                 </Control>
               </div>
 
-              {!infoOnly && (
-                <div className="iris-card p-4 sm:p-5 space-y-3">
-                  <h2 className="text-[14px] font-semibold flex items-center gap-2">Deadlines {ticket.slaStatus !== "breached" && <BreachRiskBadge ticket={ticket} />}</h2>
-                  <div>
-                    <Row label="First reply">{formatDateTime(ticket.firstResponseAt || ticket.slaResponseTarget || ticket.createdAt)}</Row>
-                    <SLAProgressBar createdAt={ticket.createdAt} targetDate={ticket.slaResponseTarget || ticket.createdAt} completedAt={ticket.firstResponseAt} overdueLabel="Reply overdue" completedLabel="Replied" />
-                    {!ticket.firstResponseAt && !mustAccept && !readOnly && !done && (
-                      <Button size="sm" variant="outline" className="mt-2 h-8 w-full text-[12px]" disabled={busy} onClick={() => void save({ acknowledge: true }, "First reply recorded")}>
-                        <CheckCircle2 className="w-3.5 h-3.5" />I&apos;ve seen this
-                      </Button>
-                    )}
-                  </div>
-                  <div>
-                    <Row label="Fix by">{formatDateTime(ticket.slaResolutionTarget || ticket.createdAt)}</Row>
-                    <SLAProgressBar createdAt={ticket.createdAt} targetDate={ticket.slaResolutionTarget || ticket.createdAt} breached={ticket.slaStatus === "breached"} completedAt={ticket.resolvedAt} overdueLabel="Overdue" completedLabel="Resolved" />
-                  </div>
-                </div>
-              )}
+              {!infoOnly && <EscalationLadder
+                ticketId={ticket.id}
+                level={ticket.escalationLevel}
+                refreshKey={`${ticket.status}|${ticket.assigneeId ?? ""}|${ticket.updatedAt ?? ""}`}
+                canManage={currentUser.tier === "admin" || currentUser.tier === "manager"}
+                readOnly={readOnly}
+                ticketClosed={done}
+              />}
 
               <LinkedTicketsCard
                 ticketId={ticket.id}
@@ -433,15 +448,6 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
                 onLink={() => setShowLinkDialog(true)}
                 onUnlink={(n) => void unlinkTicket(n)}
               />
-
-              {!infoOnly && <EscalationLadder
-                ticketId={ticket.id}
-                level={ticket.escalationLevel}
-                refreshKey={`${ticket.status}|${ticket.assigneeId ?? ""}|${ticket.updatedAt ?? ""}`}
-                canManage={currentUser.tier === "admin" || currentUser.tier === "manager"}
-                readOnly={readOnly}
-                ticketClosed={done}
-              />}
 
               <Panel title="More details">
                 <div className="space-y-2">
@@ -488,6 +494,7 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
                   {!done && !infoOnly && <NudgeCard key={ownerIds.join(",")} ticket={ticket} ownerIds={ownerIds} />}
                 </Panel>
               )}
+              </div>
             </aside>
           </div>
         </div>
@@ -508,31 +515,16 @@ export function TicketWorkspace({ ticket }: { ticket: Ticket }) {
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="min-w-0">
-      <dt className="text-[11px] text-muted-foreground">{label}</dt>
-      <dd className="text-[13px] font-medium leading-snug [overflow-wrap:anywhere]">{children}</dd>
+      <dt className="text-[12px] text-muted-foreground">{label}</dt>
+      <dd className="mt-0.5 text-[13.5px] font-medium leading-snug [overflow-wrap:anywhere]">{children}</dd>
     </div>
-  );
-}
-
-/** "in 5h" or "2d overdue", then the date itself. */
-function DueValue({ target, paused, breached }: { target?: string | Date; paused: boolean; breached: boolean }) {
-  if (!target) return <>Not set</>;
-  const ms = +new Date(target) - Date.now();
-  const late = !paused && (breached || ms < 0);
-  return (
-    <>
-      <span className={cn(late ? "text-rose-600 dark:text-rose-400" : !paused && ms < 24 * 3_600_000 && "text-amber-600 dark:text-amber-400")}>
-        {paused ? "Paused" : ms < 0 ? `${spanLabel(-ms)} overdue` : late ? "Overdue" : `In ${spanLabel(ms)}`}
-      </span>
-      <span className="block text-[11px] font-normal text-muted-foreground">{formatDateTime(target)}</span>
-    </>
   );
 }
 
 function Control({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div>
-      <div className="text-[11px] text-muted-foreground mb-1">{label}</div>
+      <div className="text-[12px] text-muted-foreground mb-1.5">{label}</div>
       {children}
     </div>
   );
@@ -550,7 +542,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 /** One look for every titled card on the page. */
 function Panel({ title, icon: Icon, children }: { title: string; icon?: React.ComponentType<{ className?: string }>; children: React.ReactNode }) {
   return (
-    <section aria-label={title} className="iris-card p-4 sm:p-5">
+    <section aria-label={title} className="iris-card p-5 sm:px-6 [aside_&]:px-5">
       <h2 className="flex items-center gap-2 mb-3 text-[14px] font-semibold">
         {Icon && <Icon className="w-4 h-4 text-primary" />}
         {title}
@@ -617,7 +609,7 @@ function NudgeCard({ ticket, ownerIds }: { ticket: Ticket; ownerIds: string[] })
           value={targets}
           onChange={setTargets}
           placeholder="Choose who to nudge"
-          options={EMPLOYEES.map((e) => ({ value: e.id, label: e.name, hint: e.role }))}
+          options={(isAboutTrainer(ticket) ? EMPLOYEES.filter((e) => ownerIds.includes(e.id)) : EMPLOYEES).map((e) => ({ value: e.id, label: e.name, hint: e.role }))}
         />
         <Textarea
           value={message}

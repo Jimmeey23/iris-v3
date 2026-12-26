@@ -1,4 +1,5 @@
 import "server-only";
+import { loadStaff } from "@/lib/server/trainer-owners";
 import { createHmac, timingSafeEqual } from "crypto";
 import type { PoolClient } from "pg";
 import Anthropic from "@anthropic-ai/sdk";
@@ -347,6 +348,7 @@ async function fileTicket(i: {
   received: string | null;
   momence: MemberStudio | null;
 }): Promise<string> {
+  const staff = await loadStaff();
   return asSystem(async (c) => {
     const [employeesRes, studiosRes, deptRes, rulesRes, settingsRes] = await Promise.all([
       c.query<Employee>(
@@ -473,7 +475,7 @@ async function fileTicket(i: {
     };
     if (routed.matchedRule) collected._routed_by_rule = routed.matchedRule.name;
 
-    const policyInput = { category, subcategory, title, description, studioCode, studioCity, reporterEmployeeId: reporter?.id ?? null, departmentCode: department };
+    const policyInput = { category, subcategory, title, description, studioCode, studioCity, reporterEmployeeId: reporter?.id ?? null, departmentCode: department, staff };
     const policy = decideOwnership(policyInput, undefined, aiRouting);
     if (policy) {
       assigneeId = policy.assigneeId;

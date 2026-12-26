@@ -279,8 +279,9 @@ export function AIAssistantView() {
     }).catch(() => null);
     if (ruled) {
       if (ruled.action === "create_draft" && pendingDraft?.ticketDraft) {
-        const t = await createAgentDraft(pendingDraft.id, pendingDraft.ticketDraft);
-        ruled.content = t ? `Created **${t.ticketId}**. You'll find it under All Tickets.` : "I couldn't create the ticket - see the error above and try again.";
+        const needs = pendingDraft.ticketDraft.needs ?? [];
+        const t = needs.length ? null : await createAgentDraft(pendingDraft.id, pendingDraft.ticketDraft);
+        ruled.content = needs.length ? `The draft is ready, but I can't raise it yet. I still need: ${needs.join(", ").toLowerCase()}.` : t ? `Created **${t.ticketId}**. You'll find it under All Tickets.` : "I couldn't create the ticket - see the error above and try again.";
       }
       addAIMessage({
         id: generateId("msg"),
@@ -313,7 +314,7 @@ export function AIAssistantView() {
       const draftIntake = draftIsLatest ? msgs.find((m) => m.id === pendingDraft.intakeMessageId)?.intake : undefined;
       if (draftIsLatest && draftIntake && !looksLikeQuestion(trimmed) && (await addDetailsToIntake(pendingDraft.intakeMessageId!, { ...draftIntake, done: false }, trimmed, "reopen"))) {
         useAppStore.getState().updateAIMessage(pendingDraft.id, { discarded: true, superseded: true });
-      } else if (draftIsLatest && !draftIntake && CORRECTION.test(trimmed) && !looksLikeQuestion(trimmed)) {
+      } else if (draftIsLatest && !draftIntake && (CORRECTION.test(trimmed) || pendingDraft.ticketDraft?.needs?.length) && !looksLikeQuestion(trimmed)) {
         // Drafted by the AI agent: it still has the conversation, so it redrafts.
         await runAgent(trimmed);
         logTurn("ai", null);
@@ -1543,10 +1544,14 @@ function sleep(ms: number) {
 async function createAgentDraft(messageId: string, draft: AgentTicketDraft) {
   try {
     // The structured answers travel with the ticket however it was approved (button or typing "yes").
-    const { extras: x, ...body } = draft;
+    const { extras: x, needs, details, ...body } = draft;
+    if (needs?.length) {
+      toast.error(`Before this can be raised, add: ${needs.join(", ").toLowerCase()}`);
+      return null;
+    }
     const intake = x
       ? { details: x.details, when: x.when, reporter: x.reporter, kbArticle: x.kbArticle, member: x.member, area: x.area, classFormat: x.classFormat, trainer: x.trainer, session: x.session, related: x.related.map((r) => r.ticketId) }
-      : undefined;
+      : details && Object.keys(details).length ? { details } : undefined;
     const t = await ticketsApi.create({
       ...body,
       source: "ai_assistant",
@@ -1600,6 +1605,7 @@ function AgentDraftCard({ messageId, draft, created, discarded, superseded, inta
   const x = draft.extras;
   const assignee = draft.assigneeId ? EMPLOYEE_MAP[draft.assigneeId] : undefined;
   const ownerName = x?.owner?.name ?? assignee?.name;
+  const needs = created || discarded ? [] : draft.needs ?? [];
 
   const create = async () => {
     setCreating(true);
@@ -1664,7 +1670,7 @@ function AgentDraftCard({ messageId, draft, created, discarded, superseded, inta
     <div className={cn(discarded && "opacity-60")}>
       <div className="px-4 py-3 bg-gradient-to-r from-violet-600 to-indigo-600 text-white flex items-center gap-2">
         <TicketIcon className="w-4 h-4" />
-        <div className="text-[12px] font-semibold">{superseded ? "Draft reopened for changes" : discarded ? "Draft discarded" : created ? "Ticket created" : "Ticket draft - review before approving"}</div>
+        <div className="text-[12px] font-semibold">{superseded ? "Draft reopened for changes" : discarded ? "Draft discarded" : created ? "Ticket created" : needs.length ? "Ticket draft, not ready to raise yet" : "Ticket draft - review before approving"}</div>
         {p && <span className="ml-auto text-[10px] font-semibold bg-white/15 px-1.5 py-0.5 rounded">{p.label}</span>}
       </div>
       <div className="p-4 space-y-3">
@@ -1672,6 +1678,14 @@ function AgentDraftCard({ messageId, draft, created, discarded, superseded, inta
           <div className="text-[14px] font-semibold leading-snug">{draft.title}</div>
           <div className="text-[12px] text-muted-foreground mt-1 whitespace-pre-line">{summary}</div>
         </div>
+
+        {needs.length > 0 && (
+          <div role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-[12px] text-amber-900 dark:text-amber-100">
+            <p className="font-semibold">Needed before this can be raised</p>
+            <ul className="mt-1 list-disc pl-4 space-y-0.5">{needs.map((n) => <li key={n} className="first-letter:uppercase">{n}</li>)}</ul>
+            {!intakeMessageId && <p className="mt-1.5">Type the answers below and IRIS updates the draft.</p>}
+          </div>
+        )}
 
         <DuplicatePrompt matches={matches} onJoin={join} onDismiss={() => setDiffers(true)} />
 
@@ -1757,11 +1771,11 @@ function AgentDraftCard({ messageId, draft, created, discarded, superseded, inta
                 <X className="w-3.5 h-3.5 mr-1" />Discard draft
               </Button>
               {intakeMessageId && (
-                <Button size="sm" variant="outline" className="h-8 text-[12px]" onClick={edit} disabled={creating}>
-                  <Edit2 className="w-3.5 h-3.5 mr-1" />Edit
+                <Button size="sm" variant={needs.length ? "default" : "outline"} className="h-8 text-[12px]" onClick={edit} disabled={creating}>
+                  <Edit2 className="w-3.5 h-3.5 mr-1" />{needs.length ? "Fill in what's missing" : "Edit"}
                 </Button>
               )}
-              <Button size="sm" className="h-8 text-[12px]" onClick={create} disabled={creating}>
+              <Button size="sm" variant={needs.length ? "outline" : "default"} className="h-8 text-[12px]" onClick={create} disabled={creating || needs.length > 0}>
                 {creating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <><CheckCircle2 className="w-3.5 h-3.5 mr-1.5" />Approve &amp; create</>}
               </Button>
             </>

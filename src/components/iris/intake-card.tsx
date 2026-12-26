@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { MomenceSearchField } from "@/components/iris/momence-search-field";
 import { TrainerAvatar } from "@/components/iris/trainer-photo";
 import { useAppStore, type AgentTicketDraft, type IntakeState } from "@/lib/iris/store";
+import { ownerOptions } from "@/lib/iris/owner-options";
 import { STUDIOS, STUDIO_MAP, DEPT_MAP, DEPARTMENTS, EMPLOYEES, EMPLOYEE_MAP, PRIORITY_CONFIG } from "@/lib/iris/types";
 import { matchStudio, roomsFor } from "@/lib/iris/aliases";
 import type { MomenceEntity } from "@/components/iris/momence-search-field";
@@ -18,7 +19,7 @@ import { realMomenceId } from "@/lib/iris/momence-id";
 import {
   buildRichDraft, memberLines, toMemberSnapshot, WHEN_CHIPS,
 } from "@/lib/iris/intake-details";
-import { fieldsFor, isSpecial, missingFields, UNKNOWN, type SpecField } from "@/lib/iris/intake-schema";
+import { fieldsFor, isSpecial, isVague, missingFields, UNKNOWN, type SpecField } from "@/lib/iris/intake-schema";
 
 /** Which pickers and questions this report needs comes from the intake schema (one spec per subcategory). */
 type Need = "required" | "optional";
@@ -45,7 +46,10 @@ const OWNER_SOURCE = {
 } as const;
 
 export function draftFromIntake(s: IntakeState): AgentTicketDraft {
-  return buildRichDraft(s, useAppStore.getState().currentUser).draft;
+  const { draft } = buildRichDraft(s, useAppStore.getState().currentUser);
+  // P0 is never held up by missing answers; they are listed in the ticket instead.
+  const needs = s.priority === "P0" ? [] : missingRequired(s);
+  return needs.length ? { ...draft, needs } : draft;
 }
 
 /** One look for every text box, select and search in the card. */
@@ -523,7 +527,7 @@ export function IntakeCard({
             </button>
             {urgentBypass && <span className="text-[12px] text-rose-600 dark:text-rose-400">Urgent: you can file now and add the rest later.</span>}
             <div className="ml-auto flex items-center gap-2">
-              {!missing.length && (
+              {state.category && (
                 <Button size="sm" variant="ghost" className="h-9 text-[12px]" onClick={() => { set({ done: true }); onSubmit(draftFromIntake(state), messageId); }}>
                   See full draft
                 </Button>
@@ -548,7 +552,8 @@ const chip = (on: boolean) =>
 /** One schema question, rendered by its kind. "Don't know" always counts as an answer. */
 function DetailRow({ field: f, value: v, onChange }: { field: SpecField; value: string; onChange: (v: string) => void }) {
   const unknown = v === UNKNOWN;
-  const dontKnow = (
+  const vague = Boolean(f.mustKnow && v.trim() && isVague(v));
+  const dontKnow = f.mustKnow ? null : (
     <button
       onClick={() => onChange(unknown ? "" : UNKNOWN)}
       title="Counts as answered"
@@ -562,7 +567,7 @@ function DetailRow({ field: f, value: v, onChange }: { field: SpecField; value: 
   );
   const options = f.kind === "yesno" ? ["Yes", "No"] : f.options;
   return (
-    <Row label={f.label} need={f.required ? "required" : "optional"} done={!!v.trim()}>
+    <Row label={f.label} need={f.required ? "required" : "optional"} done={!!v.trim() && !vague}>
       {options ? (
         <div className="flex flex-wrap gap-1.5">
           {options.map((o) => (
@@ -592,6 +597,9 @@ function DetailRow({ field: f, value: v, onChange }: { field: SpecField; value: 
           {dontKnow}
         </div>
       )}
+      {f.mustKnow && f.required && (!v.trim() || vague) && (
+        <p className="mt-1 text-[11.5px] text-amber-700 dark:text-amber-300">{options ? "Pick one to raise the ticket." : "Give names or a rough number to raise the ticket."}</p>
+      )}
     </Row>
   );
 }
@@ -617,8 +625,12 @@ function RoutingRow({
   const ownerId = manual?.ownerId ?? (manual?.departmentCode ? null : aiOwner?.id ?? null);
   const changed = Boolean(manual && (manual.departmentCode || manual.ownerId));
   const others = (r?.departmentCodes ?? []).filter((c) => c !== dept && DEPT_MAP[c]);
-  const inDept = EMPLOYEES.filter((e) => e.departmentCode === dept).sort((a, b) => a.name.localeCompare(b.name));
-  const rest = EMPLOYEES.filter((e) => e.departmentCode !== dept).sort((a, b) => a.name.localeCompare(b.name));
+  const { people, limited } = ownerOptions({
+    category: state.category, studioCode: state.studioCode, description: state.text,
+    collectedInfo: { _routing: { rule: r?.ruleId }, intake: { trainer: state.trainer ?? (state.trainerNameHint ? { name: state.trainerNameHint } : null) } },
+  });
+  const inDept = people.filter((e) => e.departmentCode === dept).sort((a, b) => a.name.localeCompare(b.name));
+  const rest = people.filter((e) => e.departmentCode !== dept).sort((a, b) => a.name.localeCompare(b.name));
   const source = changed
     ? "Changed by you"
     : r?.decidedBy === "ai"
@@ -676,13 +688,13 @@ function RoutingRow({
               value={ownerId ?? ""}
               onChange={(e) => onChange({ departmentCode: manual?.departmentCode ?? null, ownerId: e.target.value || null })}
             >
-              <option value="">Auto (lightest workload)</option>
+              <option value="">{limited ? "Auto (their reporting manager)" : "Auto (lightest workload)"}</option>
               <optgroup label={DEPT_MAP[dept ?? ""]?.name ?? "Department"}>
                 {inDept.map((e) => (
                   <option key={e.id} value={e.id}>{e.name}{e.id === aiOwner?.id ? " · IRIS pick" : ""}</option>
                 ))}
               </optgroup>
-              <optgroup label="Other staff">
+              <optgroup label={limited ? "Admins" : "Other staff"}>
                 {rest.map((e) => (
                   <option key={e.id} value={e.id}>{e.name} ({DEPT_MAP[e.departmentCode]?.name ?? e.departmentCode})</option>
                 ))}
@@ -690,6 +702,7 @@ function RoutingRow({
             </Sel>
           </label>
         </div>
+        {limited && <div className="text-[11px] text-muted-foreground">{limited}</div>}
         {ownerId && EMPLOYEE_MAP[ownerId] && (
           <div className="text-[10px] text-muted-foreground">
             {EMPLOYEE_MAP[ownerId].name} · {EMPLOYEE_MAP[ownerId].role}

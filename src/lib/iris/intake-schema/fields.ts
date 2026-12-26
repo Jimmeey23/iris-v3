@@ -16,6 +16,8 @@ export type FieldDef = {
   placeholder?: string;
   /** Only asked (and only required) when another answer matches. */
   showIf?: { key: string; in: string[] };
+  /** "Don't know" is not accepted: the ticket can't be raised without a real answer. */
+  mustKnow?: boolean;
   /** Short question IRIS asks in chat when this is the next missing field. */
   ask?: string;
 };
@@ -49,7 +51,8 @@ const LIST: FieldDef[] = [
   f("raisedByName", "Name of who raised it", "text", { placeholder: "e.g. the instructor's or member's name", showIf: { key: "reportedBy", in: ["Member", "Trainer", "Front desk", "Housekeeping", "Vendor"] }, ask: "What's the name of the person who raised it?" }),
 
   // ── Impact on members ──
-  f("affectedMembers", "Members affected", "text", { placeholder: "Names, or roughly how many", showIf: { key: "memberImpact", in: ["Yes, significantly", "Yes, slightly"] }, ask: "Which members were affected?" }),
+  f("affectedMembers", "Members affected", "text", { placeholder: "Names, or roughly how many", mustKnow: true, ask: "Which members were affected?" }),
+  chips("disruption", "How badly was it disrupted?", ["Noticeable, class carried on", "Class interrupted", "Class cut short or moved", "Class cancelled", "Members left or missed out"], { mustKnow: true, showIf: { key: "memberImpact", in: ["Yes, significantly", "Yes, slightly"] }, ask: "How badly was their experience disrupted?" }),
   chips("memberImpact", "Affecting member experience?", ["Yes, significantly", "Yes, slightly", "Not yet", "No"], { ask: "Is this affecting the member experience?" }),
   chips("impact", "Impact", ["One client", "Several clients", "Whole class", "Studio can't run classes"], { ask: "How many people does this affect?" }),
   chips("classesAffected", "Classes affected", ["None", "Next class only", "Several classes today", "All classes until fixed"], { ask: "Which classes are affected?" }),

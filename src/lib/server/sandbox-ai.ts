@@ -349,14 +349,12 @@ export function mockAgentMessage(params: { messages: MsgParam[] }): Anthropic.Me
 
   const draftCall = done.filter((d) => d.name === "draft_ticket").pop();
   if (draftCall && !draftCall.error) {
+    const needs = /can't be raised until they give: (.+?)\. Ask/.exec(draftCall.result)?.[1];
+    if (needs) return mkMessage([text(`I've drafted the ticket. Before it can be raised, I need: ${needs}.`)], "end_turn");
     const similar = found.length ? `\n\nHeads up: ${found.length} similar ticket${found.length === 1 ? "" : "s"} already exist, e.g. **${found[0].ticket_id}** (${String(found[0].status).replace(/_/g, " ")}).` : "";
     return mkMessage([text(`I've drafted the ticket for your review: **${tri.category}${tri.subcategory ? ` › ${tri.subcategory}` : ""}**, priority **${tri.priority}**, routed to **${tri.dept}**.${similar}\n\nCheck the details and confirm to create it.`)], "end_turn");
   }
-  if (draftCall?.error && /client-facing/.test(draftCall.result)) {
-    return mkMessage([text("This is a client-facing issue. What did the client say, in their own words, and how are they feeling about it (upset, frustrated, calm)?")], "end_turn");
-  }
-
-  // Client-facing drafts need the client's words and mood; the real tool enforces it.
+  // Client-facing drafts need the client's words and mood before they can be raised.
   const clientFacing = /trainer feedback|class experience|customer service|pricing|membership/i.test(tri.category);
   const sentiment = said.match(SENTIMENT)?.[1];
   const quote = said.match(/["“]([^"”]{8,})["”]/)?.[1];
@@ -371,6 +369,7 @@ export function mockAgentMessage(params: { messages: MsgParam[] }): Anthropic.Me
       department_code: tri.dept,
       incident_when: said.match(WHEN)?.[1] ?? "As described by the reporter",
       affected_client: said.match(NAME)?.[1],
+      member_impact: "Not yet",
       ...(clientFacing && (quote || sentiment) ? { client_verbatim: quote ?? sentences(said, 2), client_sentiment: sentiment ?? "Unhappy" } : {}),
       tags: ["sandbox"],
     }),

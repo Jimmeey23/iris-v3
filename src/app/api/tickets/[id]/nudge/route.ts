@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { pool } from "@/lib/server/db";
+import { isAboutTrainer } from "@/lib/iris/trainer-routing";
 import { dbError, requireSession } from "@/lib/server/auth";
 import { respondConfig, sendWhatsAppTemplate, toE164 } from "@/lib/server/respond-io";
 import { RateLimitError, enforceRateLimit, userKey } from "@/lib/server/rate-limit";
@@ -36,14 +37,16 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/tickets
     await client.query("set search_path = iris, public");
     const t = (
       await client.query(
-        "select id, ticket_id, title, priority, status, assignee_id, assignee_ids from tickets where id = $1 or ticket_id = $1 limit 1",
+        "select id, ticket_id, title, priority, status, assignee_id, assignee_ids, category, collected_info from tickets where id = $1 or ticket_id = $1 limit 1",
         [id],
       )
     ).rows[0];
     if (!t) return NextResponse.json({ error: "Ticket not found" }, { status: 404 });
 
     const owners: string[] = [...new Set([t.assignee_id, ...(t.assignee_ids ?? [])].filter(Boolean))];
-    const targets = requested.length ? requested : owners;
+    // A ticket about a trainer is only discussed with the people who own it.
+    const about = isAboutTrainer({ category: t.category, collectedInfo: t.collected_info });
+    const targets = requested.length ? (about ? requested.filter((x) => owners.includes(x)) : requested) : owners;
     if (!targets.length) return NextResponse.json({ error: "This ticket has no owner to nudge" }, { status: 400 });
 
     const { rows: people } = await client.query(

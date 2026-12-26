@@ -8,6 +8,7 @@
  * involved, member profile, action steps from the Knowledge Base, related tickets
  * and dynamic tags.
  */
+import { isAboutTrainer, trainerRouteFor } from "./trainer-routing";
 import { ALL_TICKETS } from "./sample-tickets";
 import { DEPARTMENTS, DEPT_MAP, EMPLOYEES, EMPLOYEE_MAP, STUDIO_MAP } from "./types";
 import { KNOWLEDGE_ARTICLES } from "./knowledge-base-data";
@@ -212,13 +213,22 @@ export function buildRichDraft(s: IntakeState, user: CurrentUser): { draft: Agen
       : s.routing?.owner && s.routing.departmentCode === s.department && !manual?.departmentCode
         ? EMPLOYEE_MAP[s.routing.owner.id]
         : undefined;
-    const pick = routed ?? top ?? (head ? EMPLOYEE_MAP[head] : undefined);
+    // About a trainer: only their managers or an admin, never someone else on the team.
+    const about = {
+      category: s.category, title: s.title, description: s.text, studioCode: s.studioCode,
+      collectedInfo: { _routing: { rule: s.routing?.ruleId }, intake: { trainer: s.trainer ?? (s.trainerNameHint ? { name: s.trainerNameHint } : null) } },
+    };
+    const route = isAboutTrainer(about) ? trainerRouteFor(about, EMPLOYEES) : null;
+    const manager = route && !(routed && route.allowed.includes(routed.id)) ? EMPLOYEE_MAP[route.owners[0]] : undefined;
+    const pick = route ? manager ?? (routed && route.allowed.includes(routed.id) ? routed : undefined) : routed ?? top ?? (head ? EMPLOYEE_MAP[head] : undefined);
     if (pick) {
       owner = {
         id: pick.id,
         name: pick.name,
         role: pick.role,
-        reason: routed && manual?.ownerId
+        reason: manager
+          ? "Tickets about a trainer go to their reporting manager"
+          : routed && manual?.ownerId
           ? "Picked by you"
           : routed
           ? s.routing?.ownershipRule ?? (s.routing?.owner?.source === "ai" ? "Suggested by IRIS from skills and studio" : `${DEPT_MAP[dept]?.name ?? dept}, ${pick.workload ?? 0}/${pick.maxWorkload ?? "?"} open`)
@@ -303,7 +313,8 @@ export function buildRichDraft(s: IntakeState, user: CurrentUser): { draft: Agen
     classFormat: s.session ? null : s.classFormat ?? null,
     trainer: s.trainer ? { name: s.trainer.name } : s.trainerNameHint ? { name: s.trainerNameHint } : null,
     session: s.session ? { name: s.session.name, subtitle: s.session.subtitle } : null,
-    details: d,
+    // Impact answers left over from another category were never asked here, so they don't travel.
+    details: Object.fromEntries(Object.entries(d).filter(([k]) => !["memberImpact", "impact", "membersComplained"].includes(k) || fieldsFor(s).some((f) => f.key === k))),
   };
 
   const draft: AgentTicketDraft = {

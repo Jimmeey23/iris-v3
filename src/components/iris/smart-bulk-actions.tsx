@@ -2,7 +2,8 @@
 
 import * as React from "react";
 import { type Ticket, getAssignee } from "@/lib/iris/sample-tickets";
-import { EMPLOYEES, type Priority, type TicketStatus } from "@/lib/iris/types";
+import { type Employee, type Priority, type TicketStatus } from "@/lib/iris/types";
+import { ownerOptions } from "@/lib/iris/owner-options";
 import { cn } from "@/lib/utils";
 import { api, loadTickets } from "@/lib/iris/live-data";
 import { useAppStore } from "@/lib/iris/store";
@@ -20,6 +21,13 @@ import {
 import {
   Dialog, DialogContent, DialogTitle,
 } from "@/components/ui/dialog";
+
+/** People every selected ticket may go to (tickets about a trainer narrow the list). */
+const assignableTo = (tickets: Ticket[]): Employee[] =>
+  tickets.slice(1).reduce((list, t) => {
+    const ok = new Set(ownerOptions(t).people.map((e) => e.id));
+    return list.filter((e) => ok.has(e.id));
+  }, [...(tickets[0] ? ownerOptions(tickets[0]).people : [])]);
 
 /**
  * Smart Bulk Operations bar - replaces the dead bulk action buttons in
@@ -64,9 +72,10 @@ export function SmartBulkActions({
    * who covers the most-selected studio and has skills matching the
    * most-selected category. Falls back to lowest workload across all.
    */
+  const people = React.useMemo(() => assignableTo(selectedTickets), [selectedTickets]);
   const suggestedAssignee = React.useMemo(() => {
     if (!stats.topStudio) return null;
-    const candidates = EMPLOYEES.filter(
+    const candidates = people.filter(
       (e) =>
         e.availability === "available" &&
         e.studioCodes.includes(stats.topStudio!) &&
@@ -74,14 +83,14 @@ export function SmartBulkActions({
     );
     if (candidates.length === 0) {
       // Fall back to any available employee with capacity
-      const any = EMPLOYEES.filter((e) => e.availability === "available" && e.workload < e.maxWorkload);
+      const any = people.filter((e) => e.availability === "available" && e.workload < e.maxWorkload);
       if (any.length === 0) return null;
       any.sort((a, b) => a.workload - b.workload);
       return any[0];
     }
     candidates.sort((a, b) => a.workload - b.workload);
     return candidates[0];
-  }, [stats]);
+  }, [stats, people]);
 
   // Don't render the bar if nothing is selected - but only AFTER all hooks
   // have run (rules of hooks).
@@ -140,7 +149,7 @@ function BulkActionsModal({
   selectedTickets, suggestedAssignee, topCategory, onApply, onCancel,
 }: {
   selectedTickets: Ticket[];
-  suggestedAssignee: typeof EMPLOYEES[number] | null;
+  suggestedAssignee: Employee | null;
   topCategory?: string;
   onApply: (msg: string) => void;
   onCancel: () => void;
@@ -172,7 +181,8 @@ function BulkActionsModal({
       return;
     }
     // Everything else: one real update per ticket, then report what stuck.
-    const emp = EMPLOYEES.find((e) => e.id === assigneeId);
+    const people = assignableTo(selectedTickets);
+    const emp = people.find((e) => e.id === assigneeId);
     const note = comment.trim();
     if (tab === "comment" && !note) {
       toast.error("Write the comment first");
@@ -310,7 +320,7 @@ function BulkActionsModal({
                   <SelectValue placeholder="Choose an assignee..." />
                 </SelectTrigger>
                 <SelectContent>
-                  {EMPLOYEES
+                  {assignableTo(selectedTickets)
                     .filter((e) => e.availability === "available")
                     .sort((a, b) => a.workload - b.workload)
                     .map((e) => (

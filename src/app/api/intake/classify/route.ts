@@ -1,3 +1,4 @@
+import { loadStaff } from "@/lib/server/trainer-owners";
 import { NextResponse } from "next/server";
 import { warmMomenceSessions } from "@/lib/server/momence";
 import { isSandboxRequest, withUser } from "@/lib/server/db";
@@ -113,6 +114,7 @@ export async function POST(request: Request) {
       return { employeesRes, studiosRes, deptRes, rulesRes, settingsRes, slaRes, tax: allowAi ? await taxonomy(c) : null };
     });
     const employees = employeesRes.rows;
+    const staff = await loadStaff();
     const studios = studiosRes.rows;
     const departments = deptRes.rows;
     const settings = Object.fromEntries(settingsRes.rows.map((r) => [r.key, r.value]));
@@ -147,6 +149,8 @@ export async function POST(request: Request) {
           studioCity,
           reporterEmployeeId: auth.session.employee_id ?? null,
           departmentCode: department,
+          trainerName: fields.trainerName ?? null,
+          staff,
         },
         () => 0,
         aiRouting,

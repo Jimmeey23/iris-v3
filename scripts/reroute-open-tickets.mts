@@ -7,6 +7,7 @@
  */
 import pg from "pg";
 import { decideOwnership } from "../src/lib/iris/ownership-policy.ts";
+import { statedTrainer } from "../src/lib/iris/trainer-routing.ts";
 
 const apply = process.argv.includes("--apply");
 const pool = new pg.Pool({ connectionString: process.env.NEON_DATABASE_URL, ssl: { rejectUnauthorized: false } });
@@ -20,6 +21,8 @@ const { rows } = await pool.query(`
      and not ('recurrence-check' = any(t.tags))
      and coalesce(t.collected_info->'_routing'->>'decided_by','') not in ('manual','manual_reroute')
    order by t.created_at`);
+const staff = (await pool.query(`select e.id, e.name, e.department_code, e.reporting_manager from iris.employees e where e.is_active`)).rows
+  .map((r) => ({ id: r.id, name: r.name, departmentCode: r.department_code, reportingManager: r.reporting_manager }));
 const names = new Map((await pool.query("select id, name from iris.employees")).rows.map((r) => [r.id, r.name]));
 
 let changed = 0;
@@ -28,9 +31,11 @@ for (const t of rows) {
   const p = decideOwnership({
     category: t.category, subcategory: t.subcategory, title: t.title, description: t.description ?? "",
     studioCode: t.studio_code, studioCity: t.city, reporterEmployeeId: null, departmentCode: t.department_code,
+    trainerName: statedTrainer(t.collected_info), staff,
   });
   if (!p) continue;
-  if (p.assigneeId === t.assignee_id && p.departmentCodes[0] === t.department_code) continue;
+  const extra = p.rule === "trainer" && (t.assignee_ids ?? []).some((x: string) => !p.ownerIds.includes(x));
+  if (!extra && p.assigneeId === t.assignee_id && p.departmentCodes[0] === t.department_code) continue;
   changed++;
   byRule[p.rule] = (byRule[p.rule] ?? 0) + 1;
   console.log(`${t.ticket_id} [${t.category} / ${t.subcategory ?? "-"}] ${t.title.slice(0, 70)}\n    ${t.department_code ?? "-"}/${names.get(t.assignee_id) ?? "-"}  →  ${p.departmentCodes.join("+")}/${names.get(p.assigneeId)} (${p.rule})`);

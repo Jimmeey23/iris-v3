@@ -1,5 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { pool, withUser } from "@/lib/server/db";
+import { loadStaff } from "@/lib/server/trainer-owners";
+import { isAboutTrainer, trainerRouteFor } from "@/lib/iris/trainer-routing";
 import { dbError, requireSession } from "@/lib/server/auth";
 import { escalationGapHours, nextEscalationDue, MIN_ESCALATION_GAP_HOURS } from "@/lib/iris/ops-policy";
 
@@ -24,6 +26,7 @@ export async function GET(_req: NextRequest, ctx: RouteContext<"/api/tickets/[id
     const [ticketRes, logRes, settingsRes] = await Promise.all([
       pool.query(
         `select t.id, t.status, t.sla_status, t.sla_resolution_target, t.escalation_level, t.tags,
+                t.title, t.description, t.category, t.studio_code, t.collected_info,
                 t.assignee_id, a.name as assignee_name,
                 m.id as manager_id, m.name as manager_name,
                 l2.id as policy_l2_id, l2.name as policy_l2_name,
@@ -62,6 +65,17 @@ export async function GET(_req: NextRequest, ctx: RouteContext<"/api/tickets/[id
 
     const t = ticketRes.rows[0];
     if (!t) return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+    // About a trainer: the next rungs are Anisha, then Mitali, whatever the ticket stored.
+    if (isAboutTrainer({ category: t.category, collectedInfo: t.collected_info })) {
+      const staff = await loadStaff();
+      const { chain } = trainerRouteFor({ title: t.title, description: t.description, studioCode: t.studio_code, collectedInfo: t.collected_info }, staff);
+      const name = (x?: string) => staff.find((e) => e.id === x)?.name ?? null;
+      t.policy_l2_name = name(chain[0]);
+      t.policy_l3_name = name(chain[1]);
+      t.manager_name = null;
+      t.dept_head_name = null;
+    }
 
     const num = (key: string, fallback: number) => {
       const n = Number(settingsRes.rows.find((r) => r.key === key)?.value);

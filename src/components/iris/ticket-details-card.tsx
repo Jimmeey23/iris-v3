@@ -3,7 +3,7 @@
 import * as React from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { AlertCircle, CalendarClock, ClipboardCheck, CreditCard, FileText, TrendingDown, Users, Wrench } from "lucide-react";
+import { AlertCircle, CalendarClock, ClipboardCheck, CreditCard, TrendingDown, Users, Wrench } from "lucide-react";
 import type { Ticket } from "@/lib/iris/sample-tickets";
 import { ticketsApi } from "@/lib/iris/live-data";
 import { parseSteps, ticketFacts, type FactGroup, type Unnamed } from "@/lib/iris/ticket-facts";
@@ -42,8 +42,7 @@ export function TicketDetailsCard({ ticket, reporter, where, readOnly }: {
 
   return (
     <section aria-label="Details" className="iris-card overflow-hidden">
-      <h2 className="flex items-center gap-2 px-5 py-3.5 text-[14px] font-semibold border-b border-border">
-        <FileText className="w-4 h-4 text-primary" />
+      <h2 className="flex items-center gap-2 px-5 sm:px-6 py-3.5 text-[14px] font-semibold border-b border-border">
         Everything we know
       </h2>
       {facts.unnamed.map((u) => <MissingName key={u.label} ticketId={ticket.id} missing={u} readOnly={readOnly} />)}
@@ -51,7 +50,7 @@ export function TicketDetailsCard({ ticket, reporter, where, readOnly }: {
         {groups.map((g) => {
           const Icon = ICONS[g.title];
           return (
-            <div key={g.title} className="px-5 py-4 grid gap-x-6 gap-y-3 md:grid-cols-[150px_minmax(0,1fr)]">
+            <div key={g.title} className="px-5 sm:px-6 py-5 grid gap-x-6 gap-y-3 md:grid-cols-[150px_minmax(0,1fr)]">
               <h3 className="flex items-start gap-2 text-[12.5px] font-semibold text-muted-foreground">
                 <Icon className="w-4 h-4 mt-px shrink-0" />
                 {g.title}
@@ -59,8 +58,8 @@ export function TicketDetailsCard({ ticket, reporter, where, readOnly }: {
               <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3">
                 {g.rows.map((r, i) => (
                   <div key={`${r.label}${i}`} className={cn("min-w-0", r.value.length > 60 && "sm:col-span-2")}>
-                    <dt className="text-[11.5px] text-muted-foreground">{r.label}</dt>
-                    <dd className="mt-0.5 text-[13px] font-medium leading-snug [overflow-wrap:anywhere]">{r.value}</dd>
+                    <dt className="text-[12px] text-muted-foreground">{r.label}</dt>
+                    <dd className="mt-0.5 text-[13.5px] font-medium leading-snug [overflow-wrap:anywhere]">{r.value}</dd>
                   </div>
                 ))}
               </dl>
@@ -68,7 +67,7 @@ export function TicketDetailsCard({ ticket, reporter, where, readOnly }: {
           );
         })}
         {facts.words.length > 0 && (
-          <div className="px-5 py-4 grid gap-x-6 gap-y-2 md:grid-cols-[150px_minmax(0,1fr)]">
+          <div className="px-5 sm:px-6 py-5 grid gap-x-6 gap-y-2 md:grid-cols-[150px_minmax(0,1fr)]">
             <h3 className="text-[12.5px] font-semibold text-muted-foreground">As reported</h3>
             <div className="space-y-2 text-[13px] leading-relaxed text-foreground/90 [overflow-wrap:anywhere]">
               {facts.words.map((p, i) => <p key={i}>{p}</p>)}
@@ -77,7 +76,7 @@ export function TicketDetailsCard({ ticket, reporter, where, readOnly }: {
         )}
       </div>
       {facts.notKnown.length > 0 && (
-        <p className="px-5 py-3 border-t border-border text-[12px] text-muted-foreground">
+        <p className="px-5 sm:px-6 py-3 border-t border-border text-[12px] text-muted-foreground">
           The reporter didn&apos;t know: {facts.notKnown.join(", ")}
         </p>
       )}
@@ -103,7 +102,7 @@ function MissingName({ ticketId, missing, readOnly }: { ticketId: string; missin
     }
   };
   return (
-    <div className="px-5 py-2.5 border-b border-border bg-amber-500/10 text-[12.5px] text-amber-800 dark:text-amber-200">
+    <div className="px-5 sm:px-6 py-2.5 border-b border-border bg-amber-500/10 text-[12.5px] text-amber-800 dark:text-amber-200">
       <div className="flex items-start gap-2">
         <AlertCircle className="w-4 h-4 mt-px shrink-0" />
         <span className="min-w-0 flex-1">Not recorded: {missing.gap}</span>

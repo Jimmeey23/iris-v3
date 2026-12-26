@@ -1348,6 +1348,10 @@
 .iris-app-sidebar { box-shadow: 8px 0 32px rgba(15, 12, 40, .025); }
 .iris-app-header { background: color-mix(in srgb, var(--background) 88%, var(--card)); backdrop-filter: blur(18px); }
 .iris-app-main { background: radial-gradient(ellipse at 80% 0%, color-mix(in srgb, var(--primary) 5%, transparent), transparent 40%), var(--background); }
+/* One sheet holding several parts: the parts lose their own box and are split by hairlines. */
+.iris-sheet { background: var(--card); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 8px 30px -20px rgba(35, 28, 73, .22); }
+.iris-sheet .iris-card, .iris-sheet .iris-card:hover { background: transparent; border: 0; border-radius: 0 !important; box-shadow: none; }
+.iris-sheet .iris-sheet-parts > * + * { border-top: 1px solid var(--border); }
 .iris-card { border-radius: 16px; box-shadow: 0 8px 30px -20px rgba(35, 28, 73, .22); }
 .iris-card:hover, .dark .iris-card:hover { border-color: color-mix(in srgb, var(--primary) 24%, var(--border)); }
 .iris-auth-screen { position: relative; background: radial-gradient(ellipse at 50% 30%, rgba(110, 86, 201, .19), transparent 46%), #101021; }

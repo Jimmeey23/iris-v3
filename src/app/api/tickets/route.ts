@@ -1,3 +1,5 @@
+import { loadStaff } from "@/lib/server/trainer-owners";
+import { isAboutTrainer, statedTrainer, trainerRouteFor } from "@/lib/iris/trainer-routing";
 import { NextResponse, after } from "next/server";
 import { asSystem, withUser } from "@/lib/server/db";
 import { dbError, requireSession } from "@/lib/server/auth";
@@ -5,6 +7,7 @@ import { notifyTicketEvent } from "@/lib/server/notify";
 import { enforceRateLimit, userKey } from "@/lib/server/rate-limit";
 import { normalizeIdempotencyKey, idempotentReplayHeader } from "@/lib/iris/ops-policy";
 import { sweepAfterResponse } from "@/lib/server/sweeps";
+import { memberDetailGaps } from "@/lib/iris/intake-schema";
 import { SYSTEM_TAGS, fileHostedClassFeedback } from "@/lib/server/info-only";
 import { autoLinkTicket } from "@/lib/server/auto-link";
 import { TICKET_LIST_SELECT, attachThreads, fetchTicket, toClientTicket } from "@/lib/server/tickets";
@@ -77,6 +80,13 @@ export async function POST(request: Request) {
   const category = str(b.category, 120);
   if (!title || !category) return NextResponse.json({ error: "Title and category are required" }, { status: 400 });
   const requestedPriority = PRIORITIES.includes(b.priority) ? b.priority : "P2";
+  // Members affected: say who and how badly, or it can't be raised. A P0 is never held up.
+  const info = b.collectedInfo && typeof b.collectedInfo === "object" ? b.collectedInfo : {};
+  const answers = info.intake?.details ?? (info.templateValues ? { memberImpact: info.templateValues.memberImpact, affectedMembers: info.templateValues.affectedMembers, disruption: info.templateValues.disruption } : null);
+  if (requestedPriority !== "P0" && answers && typeof answers === "object") {
+    const gaps = memberDetailGaps(answers, Boolean(str(b.affectedClient) || str(b.clientMomenceId)));
+    if (gaps.length) return NextResponse.json({ error: `Before this can be raised, add: ${gaps.join(", ")}`, missing: gaps }, { status: 422 });
+  }
   const source = SOURCES.includes(b.source) ? b.source : "manual";
   const tags = Array.isArray(b.tags) ? b.tags.filter((t: unknown) => typeof t === "string" && !SYSTEM_TAGS.includes(t)).slice(0, 20) : [];
   const idempotencyKey = normalizeIdempotencyKey(
@@ -102,6 +112,7 @@ export async function POST(request: Request) {
     // as the system (values are all server-built) and the filer gets a receipt, not the record.
     const adminOnly = category === "Trainer Feedback" && session.role !== "admin";
     const run = <T,>(fn: Parameters<typeof asSystem<T>>[0]) => (adminOnly ? asSystem(fn) : withUser(session.user_id, fn));
+    const staff = await loadStaff();
     const ticket = await run(async (c) => {
       const studioCode = str(b.studioCode, 10);
       const subcategory = str(b.subcategory, 120);
@@ -168,21 +179,37 @@ export async function POST(request: Request) {
       let departmentCodes = strList(b.departmentCodes);
       let policyInfo: Record<string, unknown> | null = null;
       const overrideOwners = b.overrideOwners === true && session.role === "admin";
-      if (manualRouting) {
+      const policy = decideOwnership(
+        {
+          category, subcategory, title, description, studioCode, studioCity,
+          reporterEmployeeId: session.employee_id ?? null,
+          departmentCode: effectiveDepartmentCode,
+          trainerName: statedTrainer(b.collectedInfo),
+          staff,
+        },
+        undefined,
+        // The intake AI's rulebook pick travels with the draft; keywords are the fallback.
+        { rule: str(b.routingRule, 40), also: strList(b.routingAlso) },
+      );
+      // About a trainer: a hand-picked owner stands only if it is one of their managers or an
+      // admin. Anyone else (the trainer, another trainer, other staff) falls back to the policy.
+      let handPicked = manualRouting || overrideOwners;
+      const aboutTrainer = isAboutTrainer({ category, collectedInfo: { _routing: { rule: policy?.rule } } });
+      if (aboutTrainer && handPicked) {
+        const { allowed } = trainerRouteFor({ title, description, studioCode, studioCity, collectedInfo: b.collectedInfo }, staff);
+        if (effectiveAssigneeId && !allowed.includes(effectiveAssigneeId)) effectiveAssigneeId = null;
+        explicitAssigneeIds = explicitAssigneeIds.filter((id) => allowed.includes(id));
         effectiveAssigneeId ??= explicitAssigneeIds[0] ?? null;
-        policyInfo = { _routing: { decided_by: "manual", department: effectiveDepartmentCode, owner: effectiveAssigneeId } };
+        handPicked = Boolean(effectiveAssigneeId);
+      }
+      if (handPicked && manualRouting) {
+        effectiveAssigneeId ??= explicitAssigneeIds[0] ?? null;
+        policyInfo = {
+          ...(aboutTrainer && policy ? policyCollectedInfo(policy) : {}),
+          _routing: { ...(aboutTrainer ? { rule: policy?.rule } : {}), decided_by: "manual", department: effectiveDepartmentCode, owner: effectiveAssigneeId },
+        };
         if (effectiveDepartmentCode) departmentCodes = [...new Set([effectiveDepartmentCode, ...departmentCodes])];
-      } else if (!overrideOwners) {
-        const policy = decideOwnership(
-          {
-            category, subcategory, title, description, studioCode, studioCity,
-            reporterEmployeeId: session.employee_id ?? null,
-            departmentCode: effectiveDepartmentCode,
-          },
-          undefined,
-          // The intake AI's rulebook pick travels with the draft; keywords are the fallback.
-          { rule: str(b.routingRule, 40), also: strList(b.routingAlso) },
-        );
+      } else if (!handPicked) {
         if (policy) {
           effectiveAssigneeId = policy.assigneeId;
           explicitAssigneeIds = policy.ownerIds;

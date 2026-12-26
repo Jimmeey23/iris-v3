@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Link2, Plus, X } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 type Linked = {
@@ -64,50 +64,48 @@ export function LinkedTicketsCard({
   }, [ticketId, relatedKey]);
 
   return (
-    <div className="iris-card p-4 sm:p-5">
+    <div className="iris-card p-5">
       <div className="flex items-center gap-2 mb-3">
-        <Link2 className="w-4 h-4 text-muted-foreground" />
-        <div className="text-[13px] font-semibold">Linked tickets</div>
-        {linked && <span className="text-[10px] text-muted-foreground">({linked.length})</span>}
+        <h2 className="text-[14px] font-semibold">Linked tickets{linked?.length ? ` (${linked.length})` : ""}</h2>
         {!readOnly && (
           <button
             type="button"
             onClick={onLink}
-            className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+            className="ml-auto inline-flex items-center gap-1 text-[12px] font-medium text-primary hover:underline"
           >
             <Plus className="w-3 h-3" /> Link ticket
           </button>
         )}
       </div>
       {error ? (
-        <div className="text-[11px] text-muted-foreground italic">Couldn&apos;t load linked tickets.</div>
+        <div className="text-[12.5px] text-muted-foreground">Couldn&apos;t load linked tickets.</div>
       ) : linked === null ? (
-        <div className="text-[11px] text-muted-foreground italic">Loading…</div>
+        <div className="text-[12.5px] text-muted-foreground">Loading…</div>
       ) : linked.length === 0 ? (
-        <div className="text-[11px] text-muted-foreground italic">No linked tickets.</div>
+        <div className="text-[12.5px] text-muted-foreground">No linked tickets.</div>
       ) : (
-        <ul className="space-y-1.5">
+        <ul className="space-y-3">
           {linked.map((t) => (
-            <li key={t.id} className="group flex items-start gap-2 rounded-md border border-border bg-muted/20 p-2">
+            <li key={t.id} className="group flex items-start gap-2">
               <button type="button" onClick={() => onOpen(t)} className="min-w-0 flex-1 text-left">
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="font-mono text-[11px] font-semibold group-hover:text-primary">{t.ticketId}</span>
-                  <span className="text-[10px] font-semibold px-1.5 py-px rounded bg-muted text-muted-foreground">{t.priority}</span>
-                  <span className={cn("text-[10px] font-semibold px-1.5 py-px rounded capitalize", STATUS_CLS[t.status] ?? STATUS_CLS.closed)}>
+                  <span className="text-[12px] text-muted-foreground tabular-nums">{t.ticketId}</span>
+                  <span className="text-[11px] font-semibold px-1.5 py-px rounded bg-muted text-muted-foreground">{t.priority}</span>
+                  <span className={cn("text-[11px] font-semibold px-1.5 py-px rounded capitalize", STATUS_CLS[t.status] ?? STATUS_CLS.closed)}>
                     {t.status.replace(/_/g, " ")}
                   </span>
-                  {t.direction === "incoming" && <span className="text-[10px] text-muted-foreground">links to this ticket</span>}
+                  {t.direction === "incoming" && <span className="text-[11px] text-muted-foreground">links to this ticket</span>}
                   {t.autoReason && (
-                    <span className="text-[10px] px-1.5 py-px rounded bg-sky-500/10 text-sky-700 dark:text-sky-300" title="Linked automatically by IRIS">
+                    <span className="text-[11px] px-1.5 py-px rounded bg-sky-500/10 text-sky-700 dark:text-sky-300" title="Linked automatically by IRIS">
                       Auto: {t.autoReason}
                     </span>
                   )}
                 </div>
-                <div className="text-[12px] leading-snug truncate mt-0.5">{t.title}</div>
-                <div className="text-[10px] text-muted-foreground truncate">
+                <div className="text-[13px] font-medium leading-snug line-clamp-2 mt-0.5 group-hover:text-primary">{t.title}</div>
+                <div className="text-[11.5px] text-muted-foreground truncate">
                   {[t.subcategory ?? t.category, t.assignee, new Date(t.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })]
                     .filter(Boolean)
-                    .join(" · ")}
+                    .join(", ")}
                 </div>
               </button>
               {!readOnly && t.direction !== "incoming" && (

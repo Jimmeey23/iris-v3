@@ -1,8 +1,10 @@
 import { FIELDS, UNKNOWN, isSpecial, type FieldDef } from "./fields";
+import { isVague, membersImpacted, severalMembers } from "./member-detail";
 import { specFor } from "./specs";
 
 export { FIELDS, UNKNOWN, isSpecial, SPECIAL_KEYS } from "./fields";
 export type { FieldDef, FieldKind, SpecialKey } from "./fields";
+export { memberDetailGaps, isVague } from "./member-detail";
 export { SPECS, specFor, resolveSpec, normName, type SpecSource } from "./specs";
 
 export type SpecField = FieldDef & { required: boolean };
@@ -56,27 +58,56 @@ const specialValue = (s: SchemaState, key: string): string => {
 export const answerOf = (s: SchemaState, key: string): string =>
   (isSpecial(key) ? specialValue(s, key) : s.details?.[key] ?? "").trim();
 
+const bare = (raw: string) => raw.replace(/^\?/, "");
+/** Any spec that asks about impact also asks who was affected, and how badly. */
+function withMemberDetail(spec: string[]): string[] {
+  const out: string[] = [];
+  const push = (raw: string) => { if (!out.some((x) => bare(x) === bare(raw))) out.push(raw); };
+  for (const raw of spec) {
+    push(raw);
+    if (bare(raw) === "impact" || bare(raw) === "memberImpact") push("affectedMembers");
+    if (bare(raw) === "memberImpact") push("disruption");
+  }
+  return out;
+}
+
 /** The fields to show for this report, in order, with conditionals resolved. */
 export function fieldsFor(s: SchemaState): SpecField[] {
-  return specFor(s.category, s.subcategory, aiKeysFor(s))
+  const spec = withMemberDetail(specFor(s.category, s.subcategory, aiKeysFor(s)));
+  const asks = (key: string) => spec.some((raw) => bare(raw) === key);
+  // Only answers this report still asks for count, not ones left over from another category.
+  const d = { memberImpact: asks("memberImpact") ? answerOf(s, "memberImpact") : "", impact: asks("impact") ? answerOf(s, "impact") : "" };
+  const oneClient = d.impact === "One client";
+  const needMembers = membersImpacted(d) || severalMembers(d) || (oneClient && !asks("member"));
+  return spec
     .map((raw) => {
-      const key = raw.replace(/^\?/, "");
+      const key = bare(raw);
       const def = FIELDS[key];
-      return def ? { ...def, required: !raw.startsWith("?") } : null;
+      if (!def) return null;
+      // One client affected means a named client; a picked member already answers "who".
+      const required = key === "member" ? !raw.startsWith("?") || oneClient : key === "affectedMembers" ? !(s.member && !severalMembers(d)) : !raw.startsWith("?");
+      return { ...def, required };
     })
-    .filter((d): d is SpecField => !!d)
+    .filter((f): f is SpecField => !!f)
+    .filter((f) => f.key !== "affectedMembers" || needMembers)
     .filter((d) => !d.showIf || d.showIf.in.includes(answerOf(s, d.showIf.key)));
 }
 
-/** Required fields still unanswered ("Don't know" counts as answered). */
+/** "Don't know" counts as answered, except for the questions a ticket can't do without. */
+const answered = (s: SchemaState, f: SpecField) => {
+  const a = answerOf(s, f.key);
+  return Boolean(a) && !(f.mustKnow && isVague(a));
+};
+
+/** Required fields still unanswered. */
 export function missingFields(s: SchemaState): SpecField[] {
   if (!s.category) return [];
-  return fieldsFor(s).filter((f) => f.required && !answerOf(s, f.key));
+  return fieldsFor(s).filter((f) => f.required && !answered(s, f));
 }
 
 export function progress(s: SchemaState) {
   const req = fieldsFor(s).filter((f) => f.required);
-  const done = req.filter((f) => answerOf(s, f.key)).length;
+  const done = req.filter((f) => answered(s, f)).length;
   return { done, total: req.length };
 }
 
@@ -101,7 +132,7 @@ export function cleanAnswers(
   answers: Array<{ key: string; value: string }>,
   aiKeys?: string[] | null,
 ) {
-  const allowed = new Set(specFor(category, subcategory, aiKeys).map((k) => k.replace(/^\?/, "")));
+  const allowed = new Set(withMemberDetail(specFor(category, subcategory, aiKeys)).map(bare));
   const out: Record<string, string> = {};
   for (const a of answers) {
     const def = FIELDS[a.key];

@@ -11,7 +11,8 @@ import { findPatterns, type IssuePattern } from "@/lib/iris/patterns";
 import { ALL_TICKETS } from "@/lib/iris/sample-tickets";
 import { useAppStore } from "@/lib/iris/store";
 import { buildToday, type TodayGroup, type TodayItem } from "@/lib/iris/today";
-import { EMPLOYEES, EMPLOYEE_MAP, STUDIO_MAP } from "@/lib/iris/types";
+import { EMPLOYEE_MAP, STUDIO_MAP, type Employee } from "@/lib/iris/types";
+import { ownerOptions } from "@/lib/iris/owner-options";
 import { cn } from "@/lib/utils";
 
 const PAGE = 15;
@@ -155,7 +156,7 @@ function TodayRow({ item, canAssign }: { item: TodayItem; canAssign: boolean }) 
         </span>
       </button>
       {action.kind === "assign" ? (
-        canAssign && <AssignPicker departments={t.departmentCodes?.length ? t.departmentCodes : t.departmentCode ? [t.departmentCode] : []} title={t.title} busy={busy} onPick={(id, name) => void save({ assigneeId: id, assigneeIds: [id] }, `assigned to ${name}`)} />
+        canAssign && <AssignPicker people={ownerOptions(t).people} departments={t.departmentCodes?.length ? t.departmentCodes : t.departmentCode ? [t.departmentCode] : []} title={t.title} busy={busy} onPick={(id, name) => void save({ assigneeId: id, assigneeIds: [id] }, `assigned to ${name}`)} />
       ) : (
         <Button
           size="sm"
@@ -178,9 +179,9 @@ function TodayRow({ item, canAssign }: { item: TodayItem; canAssign: boolean }) 
 }
 
 /** Pick an owner in place; people in the ticket's department come first. */
-function AssignPicker({ departments, title, busy, onPick }: { departments: string[]; title: string; busy: boolean; onPick: (id: string, name: string) => void }) {
-  const inDept = EMPLOYEES.filter((e) => departments.includes(e.departmentCode));
-  const others = EMPLOYEES.filter((e) => !departments.includes(e.departmentCode));
+function AssignPicker({ people, departments, title, busy, onPick }: { people: Employee[]; departments: string[]; title: string; busy: boolean; onPick: (id: string, name: string) => void }) {
+  const inDept = people.filter((e) => departments.includes(e.departmentCode));
+  const others = people.filter((e) => !departments.includes(e.departmentCode));
   return (
     <select
       value=""

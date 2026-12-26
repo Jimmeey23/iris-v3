@@ -36,7 +36,7 @@ export function AIResolutionSuggestions({ ticket }: { ticket: Ticket }) {
   if (!hasAnything) return null;
 
   return (
-    <div className="iris-card p-4 sm:p-5">
+    <div className="iris-card p-5 sm:px-6">
       {/* Header */}
       <div className="flex items-center gap-2 mb-3">
         <div className="w-7 h-7 rounded-lg bg-violet-500/10 flex items-center justify-center">

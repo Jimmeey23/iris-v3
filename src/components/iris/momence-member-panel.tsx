@@ -367,7 +367,7 @@ export function MomenceContextPanel({ clientMomenceId, bookingId, sessionId }: {
   const ro = useMomenceSection<any>(sid ? `/api/momence/sessions/${encodeURIComponent(sid)}/roster` : null);
   if (!memberId && !sid) return null;
   return (
-    <div className="iris-card p-3 space-y-3">
+    <div className="iris-card p-5 sm:px-6 space-y-3">
       <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Momence context</div>
       {memberId && (
         <Box s={ov}>
