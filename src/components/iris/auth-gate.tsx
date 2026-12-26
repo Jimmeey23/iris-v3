@@ -35,7 +35,7 @@ function resetClientSession() {
   // Shared studio devices: the next person must not see this person's conversation or files.
   clearSavedChat();
   useAppStore.getState().clearAIChat();
-  useAppStore.setState({ selectedTicketId: null, currentView: "overview" });
+  useAppStore.setState({ selectedTicketId: null, currentView: "today" });
   useAppStore.getState().bumpData();
 }
 

@@ -18,6 +18,10 @@ export type TicketFilterSnapshot = {
   studio: string[];
   department: string[];
   slaStatus: string[];
+  // Missing from views saved before these filters existed.
+  category?: string[];
+  from?: string | null;
+  to?: string | null;
 };
 
 export type SavedTicketView = {

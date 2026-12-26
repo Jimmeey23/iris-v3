@@ -3,6 +3,7 @@
 import * as React from "react";
 import { AppShell } from "@/components/iris/app-shell";
 import { IntroAnimation } from "@/components/iris/intro-animation";
+import { TodayView } from "@/components/iris/views/today";
 import { OverviewView } from "@/components/iris/views/overview";
 import { AIAssistantView } from "@/components/iris/views/ai-assistant";
 import { AllTicketsView } from "@/components/iris/views/all-tickets";
@@ -45,6 +46,7 @@ export default function Home() {
       <IntroAnimation />
       <AuthGate>
       <AppShell>
+        {currentView === "today" && <TodayView />}
         {currentView === "overview" && <OverviewView />}
         {currentView === "ai_assistant" && <AIAssistantView />}
         {currentView === "all_tickets" && <AllTicketsView filterMode="all" />}

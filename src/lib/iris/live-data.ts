@@ -50,7 +50,7 @@ export async function readJson<T = any>(res: Response): Promise<T> {
 }
 
 /** 22-char url-safe id for the ticket-creation idempotency key. */
-function cryptoIdempotencyKey(): string {
+export function cryptoIdempotencyKey(): string {
   const c = globalThis.crypto;
   if (c?.randomUUID) return c.randomUUID().replace(/-/g, "").slice(0, 22);
   const bytes = new Uint8Array(16);

@@ -6,6 +6,7 @@ import type { ViewName } from "./store";
  *   /tickets/<P57-00142 | id>  opens that ticket.
  */
 export const VIEW_PATH: Record<ViewName, string> = {
+  today: "/today",
   overview: "/dashboard",
   ai_assistant: "/ai",
   all_tickets: "/tickets",

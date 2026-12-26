@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { useShallow } from "zustand/react/shallow";
 import { FeedbackButton } from "./feedback-dialog";
 import { useAppStore, ViewName } from "@/lib/iris/store";
+import { buildToday } from "@/lib/iris/today";
 import { useSettingsStore } from "@/lib/iris/settings-store";
 import { cn } from "@/lib/utils";
 import { IrisLogo } from "./iris-logo";
@@ -32,6 +33,7 @@ import {
   Search,
   Command,
   Moon,
+  ListChecks,
   Sun,
   Plus,
   AlertTriangle,
@@ -80,7 +82,7 @@ interface NavItem {
   id: ViewName;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
-  group: "main" | "intelligence" | "config";
+  group: "main" | "browse" | "intelligence" | "config";
   badge?: () => number;
   adminOnly?: boolean;
   /** Locked for executives; managers and admins can open it. */
@@ -88,15 +90,16 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: "overview", label: "Overview", icon: LayoutDashboard, group: "main" },
+  { id: "today", label: "Today", icon: ListChecks, group: "main" },
   { id: "ai_assistant", label: "AI Assistant", icon: Sparkles, group: "main" },
-  { id: "all_tickets", label: "All Tickets", icon: Ticket, group: "main", badge: () => ALL_TICKETS.filter(t => t.status !== "closed" && t.status !== "resolved").length },
-  { id: "my_tickets", label: "My Tickets", icon: UserCircle, group: "main", badge: () => ALL_TICKETS.filter(t => isOwner(t, useAppStore.getState().currentUser.id) && t.status !== "closed" && t.status !== "resolved").length },
-  { id: "department_queue", label: "Department", icon: Building2, group: "main" },
-  { id: "escalations", label: "Escalations", icon: AlertTriangle, group: "main", badge: () => ALL_TICKETS.filter(t => t.status === "escalated" || t.slaStatus === "breached").length },
-  { id: "trainers", label: "Trainers", icon: Users, group: "main", adminOnly: true },
-  { id: "equipment", label: "Equipment", icon: Wrench, group: "main" },
-  { id: "radar", label: "Radar", icon: RadarIcon, group: "main" },
+  { id: "overview", label: "Overview", icon: LayoutDashboard, group: "browse" },
+  { id: "all_tickets", label: "All Tickets", icon: Ticket, group: "browse", badge: () => ALL_TICKETS.filter(t => t.status !== "closed" && t.status !== "resolved").length },
+  { id: "my_tickets", label: "My Tickets", icon: UserCircle, group: "browse", badge: () => ALL_TICKETS.filter(t => isOwner(t, useAppStore.getState().currentUser.id) && t.status !== "closed" && t.status !== "resolved").length },
+  { id: "department_queue", label: "Department", icon: Building2, group: "browse" },
+  { id: "escalations", label: "Escalations", icon: AlertTriangle, group: "browse", badge: () => ALL_TICKETS.filter(t => t.status === "escalated" || t.slaStatus === "breached").length },
+  { id: "trainers", label: "Trainers", icon: Users, group: "browse", adminOnly: true },
+  { id: "equipment", label: "Equipment", icon: Wrench, group: "browse" },
+  { id: "radar", label: "Radar", icon: RadarIcon, group: "browse" },
   { id: "analytics", label: "Analytics", icon: BarChart3, group: "intelligence" },
   { id: "templates", label: "Templates", icon: LayoutTemplate, group: "intelligence" },
   { id: "reports", label: "Reports", icon: FileBarChart, group: "intelligence" },
@@ -109,6 +112,7 @@ const VIEW_LABELS: Record<string, string> = Object.fromEntries(NAV_ITEMS.map((n)
 
 const NAV_GROUPS: { id: NavItem["group"]; label?: string }[] = [
   { id: "main" },
+  { id: "browse", label: "Browse" },
   { id: "intelligence", label: "Intelligence" },
   { id: "config", label: "System" },
 ];
@@ -152,6 +156,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     void dataVersion;
     return ALL_TICKETS.filter((t) => isOwner(t, currentUser.id) && t.status !== "resolved" && t.status !== "closed").length;
   }, [dataVersion, currentUser.id]);
+  const todayCount = React.useMemo(() => {
+    void dataVersion;
+    return buildToday(ALL_TICKETS, { me: currentUser.id, scope: "mine", canAssign: currentUser.tier !== "executive", ownerName: () => null }).now.length;
+  }, [dataVersion, currentUser.id, currentUser.tier]);
   const breachedCount = React.useMemo(() => {
     void dataVersion;
     return ALL_TICKETS.filter((t) => t.slaStatus === "breached" && t.status !== "resolved" && t.status !== "closed").length;
@@ -299,7 +307,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <button
           type="button"
           aria-label="IRIS home"
-          onClick={() => setCurrentView("overview")}
+          onClick={() => setCurrentView("today")}
           className="flex items-center gap-3 px-4 h-14 border-b border-sidebar-border shrink-0 hover:bg-sidebar-accent/50 transition-colors"
         >
           <div className="shrink-0 flex transition-transform hover:scale-105">
@@ -350,7 +358,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <div className="space-y-px">
                   {items.map((item) => {
                     const isActive = currentView === item.id;
-                    const badgeCount = item.badge?.();
+                    const badgeCount = item.id === "today" ? todayCount : item.badge?.();
                     const Icon = item.icon;
                     return (
                       <Tooltip key={item.id} delayDuration={400}>

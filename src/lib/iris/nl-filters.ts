@@ -104,6 +104,9 @@ export function parseTicketQuery(raw: string, opts: { categories?: string[]; dep
   return { query: tidy(q), sure: left.length <= 2 };
 }
 
+/** True when the sentence held nothing but words to look for. */
+export const isSearchOnly = (q: TicketQuery): boolean => JSON.stringify({ ...q, search: "" }) === JSON.stringify(emptyQuery());
+
 /** Tidies clashes: an open-only quick filter with "resolved" would always be empty. */
 function tidy(q: TicketQuery): TicketQuery {
   if (q.scope === "all" && q.quick.some((x) => x === "breached" || x === "at_risk" || x === "stale" || x === "unassigned")) q.scope = "open";

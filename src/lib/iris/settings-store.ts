@@ -134,7 +134,7 @@ const DEFAULT_SETTINGS: IRISUserSettings = {
   animationsEnabled: true,
   showTagsInList: true,
   defaultTicketView: "list",
-  defaultLandingView: "overview",
+  defaultLandingView: "today",
   preferredStudioCode: "",
 
   autoRouteTickets: true,
@@ -184,7 +184,7 @@ export const useSettingsStore = create<SettingsStore>()(
 
       hydrateFromServer: (row) => {
         if (!row || typeof row !== "object") {
-          set({ serverHydrated: true });
+          set({ serverHydrated: true, defaultLandingView: DEFAULT_SETTINGS.defaultLandingView });
           return;
         }
         const extra =
@@ -204,9 +204,10 @@ export const useSettingsStore = create<SettingsStore>()(
         if (typeof compactVal === "boolean") patch.compactMode = compactVal;
         const animVal = extra.animations ?? row.animations;
         if (typeof animVal === "boolean") patch.animationsEnabled = animVal;
-        if (typeof row.default_view === "string" && row.default_view) {
-          patch.defaultLandingView = row.default_view as ViewName;
-        }
+        // "overview" is what the database fills in for everyone, so on its own it isn't a
+        // choice. A view picked in Settings is stored as landing_view and always wins.
+        const landing = extra.landing_view ?? (row.default_view === "overview" ? null : row.default_view);
+        patch.defaultLandingView = typeof landing === "string" && landing ? (landing as ViewName) : DEFAULT_SETTINGS.defaultLandingView;
         const soundVal = extra.sound_alerts ?? row.sound_alerts;
         if (typeof soundVal === "boolean") patch.soundAlerts = soundVal;
         const digestVal = extra.digest_frequency ?? row.digest_frequency;
@@ -244,6 +245,7 @@ export const useSettingsStore = create<SettingsStore>()(
             sound_alerts: next.soundAlerts,
             digest_frequency: next.digestFrequency,
             preferred_studio_code: next.preferredStudioCode || "",
+            ...(patch.defaultLandingView && { landing_view: patch.defaultLandingView }),
           },
         };
         const res = await fetch(absUrl("/api/preferences"), {

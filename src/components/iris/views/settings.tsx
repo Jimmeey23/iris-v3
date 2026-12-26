@@ -947,6 +947,7 @@ function ReadOnlyNote({ show, text = "Only admins can change this section." }: {
 // ─────────────────────────────────────────────────────────────────────────────
 
 const LANDING_VIEWS: Array<{ value: ViewName; label: string }> = [
+  { value: "today", label: "Today" },
   { value: "overview", label: "Overview Dashboard" },
   { value: "ai_assistant", label: "AI Assistant / Intake" },
   { value: "my_tickets", label: "My Tickets" },

@@ -77,7 +77,7 @@ export function openSandboxTierPicker() {
 async function postSandbox(json: Record<string, unknown>) {
   await api("/api/sandbox", { method: "POST", json });
   // The selected ticket and view belong to the other database / access level.
-  useAppStore.setState({ selectedTicketId: null, currentView: "overview" } as never);
+  useAppStore.setState({ selectedTicketId: null, currentView: "today" } as never);
   window.location.assign("/");
 }
 

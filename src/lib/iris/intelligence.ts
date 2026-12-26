@@ -1107,6 +1107,7 @@ const STATIC_COMMANDS: CommandItem[] = (() => {
   // Quick actions
   const quickActions: Array<{ id: string; title: string; subtitle: string; view: string; icon: string; keywords: string[] }> = [
     { id: "qa-new-issue", title: "New Issue / Report a Problem", subtitle: "Open the AI assistant", view: "ai_assistant", icon: "sparkles", keywords: ["new", "create", "report", "issue", "ticket", "ai"] },
+    { id: "qa-today", title: "Go to Today", subtitle: "What needs you now", view: "today", icon: "home", keywords: ["today", "now", "todo", "to do", "next", "home"] },
     { id: "qa-overview", title: "Go to Overview", subtitle: "Dashboard home", view: "overview", icon: "home", keywords: ["overview", "home", "dashboard"] },
     { id: "qa-all-tickets", title: "View All Tickets", subtitle: "Browse the ticket queue", view: "all_tickets", icon: "list", keywords: ["tickets", "queue", "all", "list"] },
     { id: "qa-escalations", title: "View Escalations", subtitle: "Escalated and SLA-breached tickets", view: "escalations", icon: "alert", keywords: ["escalation", "breached", "sla", "critical"] },

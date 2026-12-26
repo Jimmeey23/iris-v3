@@ -7,7 +7,7 @@ import { cleanProposal, proposeByRules } from "../../src/lib/iris/ticket-update"
 import { findDuplicates } from "../../src/lib/iris/duplicates";
 import { buildToday } from "../../src/lib/iris/today";
 import { findPatterns, ordinal, ROOT_CAUSE_TAG } from "../../src/lib/iris/patterns";
-import { cleanQuery, inRange, matchesSearch, parseTicketQuery } from "../../src/lib/iris/nl-filters";
+import { cleanQuery, inRange, isSearchOnly, matchesSearch, parseTicketQuery } from "../../src/lib/iris/nl-filters";
 import { subjectOf } from "../../src/lib/iris/ticket-subject";
 
 // Wednesday 16 Dec 2026, 3pm in Mumbai.
@@ -189,4 +189,11 @@ it("timeline merges notes and changes, newest first, without saying a comment tw
   expect(rows.map((r) => r.text)).toEqual(["Part ordered", "Status changed", "Called the vendor", "Ticket created"]);
   // The marker stays available so an admin edit writes it back.
   expect(rows[2]).toMatchObject({ label: "Follow up", prefix: "[follow up] " });
+});
+
+it("plain words are only a search, so they never clear other filters", () => {
+  expect(isSearchOnly(parseTicketQuery("bike").query)).toBe(true);
+  expect(isSearchOnly(parseTicketQuery("P57-00142").query)).toBe(true);
+  expect(isSearchOnly(parseTicketQuery("bike this month").query)).toBe(false);
+  expect(isSearchOnly(parseTicketQuery("overdue refunds").query)).toBe(false);
 });

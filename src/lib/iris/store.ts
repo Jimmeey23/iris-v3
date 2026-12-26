@@ -5,6 +5,7 @@ import { persist } from "zustand/middleware";
 import { ConversationState, createInitialState } from "./conversation-engine";
 
 export type ViewName =
+  | "today"
   | "overview"
   | "ai_assistant"
   | "all_tickets"
@@ -28,8 +29,11 @@ interface AppState {
   selectedTicketId: string | null;
   setCurrentView: (view: ViewName) => void;
   selectTicket: (ticketId: string | null) => void;
-  /** Open a ticket from any screen: lands on All Tickets with it selected. */
-  openTicket: (ticketId: string) => void;
+  /** Open a ticket from any screen. Its Back button returns there. `update` puts the cursor in the update box. */
+  openTicket: (ticketId: string, opts?: { update?: boolean }) => void;
+  returnView: ViewName | null;
+  focusUpdate: boolean;
+  closeTicket: () => void;
 
   // UI State
   sidebarCollapsed: boolean;
@@ -43,6 +47,10 @@ interface AppState {
     studio: string[];
     department: string[];
     slaStatus: string[];
+    category: string[];
+    /** Created on or between, yyyy-mm-dd studio time. */
+    from: string | null;
+    to: string | null;
   };
   setTicketFilter: (key: string, value: any) => void;
   resetTicketFilters: () => void;
@@ -282,9 +290,11 @@ export interface AIMessage {
 
 export const useAppStore = create<AppState>()(
   persist(
-    (set) => ({
-      currentView: "overview",
+    (set, get) => ({
+      currentView: "today",
       selectedTicketId: null,
+      returnView: null,
+      focusUpdate: false,
       // Navigating to a view always lands on its root: no open ticket, article or template step.
       // (openTemplate / openKnowledgeArticle deep-link instead.)
       setCurrentView: (view) =>
@@ -292,19 +302,29 @@ export const useAppStore = create<AppState>()(
           currentView: view,
           kbSection: "guides",
           selectedTicketId: null,
+          returnView: null,
+          focusUpdate: false,
           kbArticleId: null,
           kbNav: { category: null, subcategory: null },
           templateNav: { category: null, subcategory: null, templateCode: null },
         }),
       selectTicket: (ticketId) => set({ selectedTicketId: ticketId }),
-      openTicket: (ticketId) =>
-        set({
+      closeTicket: () => {
+        const { returnView, setCurrentView } = get();
+        if (returnView) setCurrentView(returnView);
+        else set({ selectedTicketId: null, focusUpdate: false });
+      },
+      openTicket: (ticketId, opts) =>
+        set((s) => ({
           currentView: "all_tickets",
           selectedTicketId: ticketId,
+          // Opened from another ticket: keep going back to where the first one was opened.
+          returnView: s.currentView === "all_tickets" ? s.returnView : s.currentView,
+          focusUpdate: opts?.update === true,
           kbArticleId: null,
           kbNav: { category: null, subcategory: null },
           templateNav: { category: null, subcategory: null, templateCode: null },
-        }),
+        })),
 
       sidebarCollapsed: false,
       toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
@@ -316,6 +336,9 @@ export const useAppStore = create<AppState>()(
         studio: [],
         department: [],
         slaStatus: [],
+        category: [],
+        from: null,
+        to: null,
       },
       setTicketFilter: (key, value) =>
         set((s) => ({
@@ -330,6 +353,9 @@ export const useAppStore = create<AppState>()(
             studio: [],
             department: [],
             slaStatus: [],
+            category: [],
+            from: null,
+            to: null,
           },
         }),
 

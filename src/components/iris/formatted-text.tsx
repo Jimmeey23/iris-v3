@@ -62,7 +62,7 @@ export function TicketDescription({ text, className }: { text: string | null | u
 }
 
 // Keys already shown elsewhere on the ticket (title, description, classification, studio).
-const FORM_SKIP = new Set(["title", "summary", "issue", "description", "category", "subcategory", "studio", "priority"]);
+const FORM_SKIP = new Set(["title", "summary", "issue", "description", "category", "subcategory", "studio", "priority", "patternKey"]);
 const FORM_LABELS: Record<string, string> = {
   occurred: "When it happened",
   reportedBy: "Reported by",

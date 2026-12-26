@@ -6,7 +6,18 @@ Neon Postgres with row-level security enforced by the database itself.
 
 ## Operations Academy
 
-Knowledge → Video tutorials (also available from the toolbar film icon) opens **51 narrated desktop tutorials**, including 25 operations SOPs with decision checks and completion evidence. Start with *Raise a ticket · AI Assistant* or use *Raise a ticket · Form Mode* for structured intake. The searchable library includes chapter links, English captions, transcripts and individual MP4 downloads. See the [recording and verification guide](scripts/field-guide/README.md).
+Knowledge → Video tutorials (also available from the toolbar film icon) opens **51 narrated desktop tutorials**, including 25 operations SOPs with decision checks and completion evidence. Start with *Raise a ticket · AI Assistant*. (The *Form Mode* tutorial shows the old six-step form, which has been replaced by the one-box report.) The searchable library includes chapter links, English captions, transcripts and individual MP4 downloads. See the [recording and verification guide](scripts/field-guide/README.md).
+
+## How day-to-day tracking works
+
+- **Today** (`/today`) is the default landing screen: *do now*, *waiting on someone*, *watch*. Each row gives its reason and one action. A different landing view can be picked in Settings.
+- **Reporting** is one box: type, speak, paste or add a photo. IRIS asks only for what is missing and checks for open tickets about the same thing before filing.
+- **Next step**: every open ticket shows who it is waiting on and what happens next, refreshed after each comment.
+- **Updates** are written in plain words. IRIS proposes the status and next step, and a person confirms before anything is saved.
+- **Search** in All Tickets accepts sentences such as "overdue AC issues at Bandra last month".
+- **Patterns**: repeated reports can be turned into one root-cause ticket linked to them.
+
+The AI helpers live in `src/lib/server/ai-assist.ts`. If AI is switched off, over budget or failing, updates and search fall back to rules; photos are still attached but not read. Hosted-class and trainer feedback stays information-only, and nothing is sent to members.
 
 ## Stack
 
