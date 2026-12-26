@@ -16,10 +16,10 @@ export type SlaRule = {
 
 /** Defaults match db/migrations-sla-updated-targets.sql; replaced by live values at sign-in. */
 const RULES: Record<Priority, SlaRule> = {
-  P0: { responseMins: 30, resolutionMins: 2880, responseDays: null, resolutionDays: null, businessHoursOnly: false },
-  P1: { responseMins: 120, resolutionMins: 2520, responseDays: null, resolutionDays: 3, businessHoursOnly: true },
-  P2: { responseMins: 240, resolutionMins: 4200, responseDays: null, resolutionDays: 5, businessHoursOnly: true },
-  P3: { responseMins: 840, resolutionMins: 5880, responseDays: 1, resolutionDays: 7, businessHoursOnly: true },
+  P0: { responseMins: 30, resolutionMins: 1440, responseDays: null, resolutionDays: null, businessHoursOnly: false },
+  P1: { responseMins: 120, resolutionMins: 1680, responseDays: null, resolutionDays: 2, businessHoursOnly: true },
+  P2: { responseMins: 240, resolutionMins: 3360, responseDays: null, resolutionDays: 4, businessHoursOnly: true },
+  P3: { responseMins: 840, resolutionMins: 5040, responseDays: 1, resolutionDays: 6, businessHoursOnly: true },
 };
 let hours: BusinessHoursMap | null = null;
 
