@@ -17,7 +17,7 @@ Knowledge → Video tutorials (also available from the toolbar film icon) opens 
 - **Search** in All Tickets accepts sentences such as "overdue AC issues at Bandra last month".
 - **Patterns**: repeated reports can be turned into one root-cause ticket linked to them.
 
-The AI helpers live in `src/lib/server/ai-assist.ts`. If AI is switched off, over budget or failing, updates and search fall back to rules; photos are still attached but not read. Hosted-class and trainer feedback stays information-only, and nothing is sent to members.
+The AI helpers live in `src/lib/server/ai-assist.ts`. If AI is switched off, over budget or failing, updates and search fall back to rules; photos are still attached but not read. Only trainer assessments from the Fillout and Zite forms are information-only; every other report, including hosted-class and trainer feedback, is a regular ticket with an owner and a deadline. Nothing is sent to members.
 
 ## Stack
 

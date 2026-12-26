@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { AlertTriangle, ArrowRight, CalendarClock, CheckCircle2, ChevronDown, Info, Mic, UserRound, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, CalendarClock, CheckCircle2, ChevronDown, Mic, UserRound, X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -33,7 +33,7 @@ const emptyForm = (): Form => ({ text: "", intake: null, files: [], key: newKey(
 /** An unfinished report survives a look at another screen (for the same person, until the page reloads). */
 let kept: { userId: string; form: Form } | null = null;
 
-type Filed = { ticketId: string; id: string | null; infoOnly: boolean; owner: string | null; added?: boolean };
+type Filed = { ticketId: string; id: string | null; owner: string | null; added?: boolean };
 
 /**
  * The one place to report an issue: say what happened, check what IRIS understood, file it.
@@ -121,7 +121,7 @@ export function ReportView() {
         up.failed.forEach((m) => toast.error(`Ticket filed, but a file wasn't attached. ${m}`, { duration: 10000 }));
       }
       const live = ALL_TICKETS.find((x) => x.id === t.id);
-      setFiled({ ticketId: t.ticketId, id: live?.id ?? null, infoOnly: Boolean(s.routing?.infoOnly), owner: s.routing?.owner?.name ?? null });
+      setFiled({ ticketId: t.ticketId, id: live?.id ?? null, owner: s.routing?.owner?.name ?? null });
       setForm(emptyForm());
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Couldn't file the report. Nothing was lost; try again.");
@@ -139,7 +139,7 @@ export function ReportView() {
         const up = await uploadAttachments(t.id, form.files);
         up.failed.forEach((m) => toast.error(`Added, but a file wasn't attached. ${m}`, { duration: 10000 }));
       }
-      setFiled({ ticketId: t.ticketId, id: t.id, infoOnly: false, owner: null, added: true });
+      setFiled({ ticketId: t.ticketId, id: t.id, owner: null, added: true });
       setForm(emptyForm());
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Couldn't add to that ticket");
@@ -461,9 +461,7 @@ function Outcome({ s, preview }: { s: IntakeState; preview: { loading: boolean; 
         <span>Goes to <strong className="font-semibold">{r.owner?.name ?? r.departmentName ?? "the team"}</strong>{r.owner && r.departmentName ? `, ${r.departmentName}` : ""}</span>
       </div>
       <div className="mt-1 flex items-center gap-2 text-muted-foreground">
-        {r.infoOnly ? (
-          <><Info className="h-3.5 w-3.5" /> For information only: the owners read it, and there is no deadline.</>
-        ) : r.sla ? (
+        {r.sla ? (
           <><CalendarClock className="h-3.5 w-3.5" /> Due {new Date(r.sla.slaResolutionTarget).toLocaleString("en-IN", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" })}</>
         ) : null}
       </div>
@@ -481,11 +479,9 @@ function FiledCard({ filed, onAnother }: { filed: Filed; onAnother: () => void }
       <p className="mt-1 text-[13px] text-muted-foreground">
         {filed.added
           ? "The owners have been told it happened again."
-          : filed.infoOnly
-            ? "Shared with the owners for information. There is nothing more to do."
-            : filed.owner
-              ? `${filed.owner} has been told. You'll be notified when it changes.`
-              : "The team has been told. You'll be notified when it changes."}
+          : !filed.id
+            ? `${filed.owner ?? "The team"} has been told. Only admins can open this one.`
+            : `${filed.owner ?? "The team"} has been told. You'll be notified when it changes.`}
       </p>
       <div className="mt-4 flex gap-2">
         {filed.id && <Button size="sm" className="h-8 text-[12.5px]" onClick={() => useAppStore.getState().openTicket(filed.id!)}>Open ticket</Button>}

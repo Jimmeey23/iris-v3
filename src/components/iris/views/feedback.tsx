@@ -22,7 +22,10 @@ const STATE: Record<FeedbackState, { label: string; className: string }> = {
   done: { label: "Done", className: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" },
 };
 
-/** Hosted class and trainer feedback: something to read, not a ticket to resolve. */
+/**
+ * Information-only records: trainer assessments from the forms, and hosted class and trainer
+ * feedback filed before it became regular tickets. Something to read, not to resolve.
+ */
 export function FeedbackView() {
   const me = useAppStore((s) => s.currentUser.id);
   const isAdmin = useAppStore((s) => s.currentUser.tier === "admin");
@@ -71,7 +74,7 @@ export function FeedbackView() {
       <div>
         <h1 className="text-xl font-semibold tracking-tight">Feedback</h1>
         <p className="mt-0.5 text-sm text-muted-foreground">
-          Hosted class{isAdmin ? " and trainer" : ""} feedback. It&apos;s here to be read: there is no deadline and nothing to resolve.
+          {isAdmin ? "Trainer assessments from the forms, and older feedback" : "Older hosted class feedback"}. Nothing here needs resolving. New feedback is under Tickets.
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">

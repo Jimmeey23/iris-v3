@@ -1,7 +1,7 @@
 -- Who has read each piece of feedback, and whether it is done with.
 --
--- Hosted class feedback and trainer feedback are filed for people to read: there is no owner
--- action, deadline or escalation. Each piece moves from shared, to read, to done. A piece is
+-- Trainer assessments from the forms, and older hosted class and trainer feedback, are filed for
+-- people to read: there is no owner action, deadline or escalation. Each piece moves from shared, to read, to done. A piece is
 -- "read" once anyone has a row here, and "done" once someone sets done_at.
 --
 -- Additive and safe to run again. The app works without it (feedback shows as not yet read).

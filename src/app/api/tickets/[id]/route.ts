@@ -4,7 +4,7 @@ import { dbError, requireSession } from "@/lib/server/auth";
 import { enforceRateLimit, userKey } from "@/lib/server/rate-limit";
 import { fetchTicket } from "@/lib/server/tickets";
 import { cleanNextStep, isDone, storedNextStep } from "@/lib/iris/next-step";
-import { INFO_ONLY_TAG, applyInfoOnlyPolicy, releaseInfoOnly } from "@/lib/server/info-only";
+import { INFO_ONLY_TAG, SYSTEM_TAGS, isFormAssessment, releaseInfoOnly } from "@/lib/server/info-only";
 import { ownerForDepartment, rerouteTicket, routingFacts, withFullAccess } from "@/lib/server/create-ticket";
 import { slaTargetsFor } from "@/lib/server/sla-targets";
 import { enrichTicket } from "@/lib/server/ai-enrich";
@@ -111,7 +111,7 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
   if (Array.isArray(b.relatedTicketIds)) set("related_ticket_ids", strList(b.relatedTicketIds, 20).filter((x) => /^P57-[A-Z0-9-]{1,20}$/i.test(x)).slice(0, 20));
   let tagsAt = -1;
   if (Array.isArray(b.tags)) {
-    set("tags", strList(b.tags, 30).map((x) => x.slice(0, 60)).filter((x) => x !== INFO_ONLY_TAG));
+    set("tags", strList(b.tags, 30).map((x) => x.slice(0, 60)).filter((x) => !SYSTEM_TAGS.includes(x)));
     tagsAt = vals.length - 1;
   }
   if (typeof b.resolutionSummary === "string") set("resolution_summary", b.resolutionSummary.slice(0, 5000));
@@ -205,17 +205,17 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
       if (!isAdmin && cur.metadata?.legacy_import && (b.status !== undefined || hasNextStep || b.extendSlaHours !== undefined || b.slaStatus !== undefined)) {
         throw Object.assign(new Error("Imported legacy tickets are closed and read-only"), { code: "P0001" });
       }
-      // Information-only tickets (Hosted Class / Trainer Feedback) have no lifecycle:
-      // no reopening, no priority/SLA and no escalation. Recategorising out of the
-      // info-only categories (admin) is the way to make one a live ticket again.
+      // Information-only tickets (trainer assessments from the forms) have no lifecycle: no
+      // reopening, no priority/SLA and no escalation. Older hosted class and trainer feedback
+      // filed this way becomes a live ticket when it is recategorised; an assessment never does.
       const infoOnly = Array.isArray(cur.tags) && cur.tags.includes(INFO_ONLY_TAG);
-      // The tag switches off status, SLA and escalation, so only IRIS sets or removes it:
+      // These tags switch off status, SLA and escalation, so only IRIS sets or removes them:
       // editing the tag list keeps whatever the ticket had.
-      if (infoOnly && tagsAt >= 0) vals[tagsAt] = [...(vals[tagsAt] as string[]), INFO_ONLY_TAG];
+      if (tagsAt >= 0) vals[tagsAt] = [...(vals[tagsAt] as string[]), ...SYSTEM_TAGS.filter((x) => cur.tags?.includes(x))];
       const recategorising = typeof b.category === "string" && b.category.trim() && b.category.trim() !== cur.category;
       if (
         infoOnly &&
-        !recategorising &&
+        (!recategorising || isFormAssessment(cur.tags)) &&
         (b.status !== undefined || b.priority !== undefined || b.escalationLevel !== undefined || hasNextStep ||
           b.slaStatus !== undefined || b.extendSlaHours !== undefined || b.slaResolutionTarget !== undefined)
       ) {
@@ -340,8 +340,7 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
           .catch(() => {});
       }
 
-      // Recategorised out of the info-only categories: a live ticket again. Recategorised
-      // into one: file it as FYI.
+      // Older feedback filed as information only becomes a live ticket once recategorised.
       const now = (await c.query("select category, subcategory from tickets where id = $1", [id])).rows[0];
       if (now && (now.category !== cur.category || now.subcategory !== cur.subcategory)) {
         await releaseInfoOnly(c, id, { reopen: b.status === undefined });
@@ -350,7 +349,6 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/ticket
       if (routedBefore && !ownersPicked && b.departmentCode === undefined && !Array.isArray(b.departmentCodes)) {
         await rerouteTicket(c, id, routedBefore);
       }
-      await applyInfoOnlyPolicy(c, id);
       // Still shown once to whoever made the change, even if it has now left their queue.
       return withFullAccess(c, () => fetchTicket(c, id));
     });

@@ -1,4 +1,4 @@
-import { applyInfoOnlyPolicy, releaseInfoOnly } from "@/lib/server/info-only";
+import { releaseInfoOnly } from "@/lib/server/info-only";
 import { rerouteTicket, routingFacts, withFullAccess } from "@/lib/server/create-ticket";
 import { NextResponse, type NextRequest } from "next/server";
 import { withUser } from "@/lib/server/db";
@@ -53,11 +53,9 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/tickets
         if (action === "accept") {
           const before = await routingFacts(c, id);
           await c.query("update iris.tickets set category = $2, subcategory = $3 where id = $1", [id, s.category, s.subcategory]);
-          // Moving out of them makes it a live ticket again.
+          // Older feedback filed as information only becomes a live ticket once recategorised.
           released = await releaseInfoOnly(c, id);
           rerouted = before ? (await rerouteTicket(c, id, before)).change : false;
-          // Moving into Hosted Class / Trainer Feedback files it as information only.
-          await applyInfoOnlyPolicy(c, id);
         }
         await c.query(
           `update iris.tickets

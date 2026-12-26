@@ -121,10 +121,11 @@ export function sessionPatch(
 
 const RECENT_DAYS = 21;
 
-/** Open tickets that look like the same problem: same type at the same studio, or for the same member. */
+/** Open tickets that look like the same problem: same type at the same studio, or for the same member.
+ * Never trainer feedback: it is private, and two reports in the same words can be about different trainers. */
 export function similarOpenTickets(s: Pick<IntakeState, "category" | "subcategory" | "studioCode" | "member">, now = Date.now()): Ticket[] {
   const type = issueTypeFor(s.category, s.subcategory);
-  if (!s.category) return [];
+  if (!s.category || s.category === "Trainer Feedback") return [];
   return ALL_TICKETS.filter((t) => {
     if (!isOpen(t) || isInfoOnly(t) || now - new Date(t.createdAt).getTime() > RECENT_DAYS * 86_400_000) return false;
     const same = type ? issueTypeFor(t.category, t.subcategory)?.id === type.id : t.category === s.category && (t.subcategory ?? null) === s.subcategory;

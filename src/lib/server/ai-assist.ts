@@ -167,7 +167,7 @@ const NEXT_PROMPT = `You keep one line current on each issue ticket at Physique 
 
 /**
  * Re-reads one ticket's comments and stores its next step. Runs after a comment is posted.
- * Does nothing for finished, imported, information-only or trainer-feedback tickets, or
+ * Does nothing for finished, imported, or information-only tickets, or
  * when AI is off (the screen then works the line out from rules).
  */
 export async function refreshNextStep(ticketId: string, userId: string | null): Promise<boolean> {
@@ -188,7 +188,7 @@ export async function refreshNextStep(ticketId: string, userId: string | null): 
       )
     ).rows[0],
   );
-  if (!t || isDone(t.status) || t.legacy || t.category === "Trainer Feedback" || (t.tags ?? []).includes(INFO_ONLY_TAG) || !t.comments.length) return false;
+  if (!t || isDone(t.status) || t.legacy || (t.tags ?? []).includes(INFO_ONLY_TAG) || !t.comments.length) return false;
 
   let raw: unknown;
   if (mode === "mock") {

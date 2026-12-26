@@ -17,7 +17,6 @@ import { chooseIssueType, sessionPatch } from "@/lib/iris/report";
 import { api } from "@/lib/iris/live-data";
 import { slaPreview } from "@/lib/iris/sla-display";
 import { istDate } from "@/lib/iris/when";
-import { isInfoOnlySubcategory } from "@/lib/iris/info-only";
 import { realMomenceId } from "@/lib/iris/momence-id";
 import {
   buildRichDraft, memberLines, toMemberSnapshot, WHEN_CHIPS,
@@ -322,8 +321,6 @@ export function IntakeCard({
   const people = fieldsFor(state).filter((f) => !f.required && ["member", "trainer", "reportedBy"].includes(f.key) && !gaps.some((g) => g.key === f.key));
 
   const draft = state.category ? buildRichDraft(state, useAppStore.getState().currentUser) : null;
-  // The server files these closed, with no deadline, so the card must not promise one.
-  const infoOnly = isInfoOnlySubcategory(state.subcategory, state.category, `${state.title ?? ""} ${draft?.draft.description ?? state.text}`, state.priority);
   const facts: Array<[string, string | null | undefined]> = [
     ["Type", issueTypeFor(state.category, state.subcategory)?.label ?? state.subcategory ?? state.category],
     ["Where", [state.studioCode && STUDIO_MAP[state.studioCode]?.name.split(",")[0], state.area].filter(Boolean).join(", ")],
@@ -332,11 +329,9 @@ export function IntakeCard({
     ["Class", state.session?.name],
     ["Raised by", state.details?.raisedByName !== UNKNOWN ? state.details?.raisedByName || state.details?.reportedBy : state.details?.reportedBy],
     ["When", state.when],
-    // Feedback is shared to be read: it has no priority to act on and no deadline.
-    ...(infoOnly
-      ? ([["Handling", "For information only"]] as Array<[string, string]>)
-      : ([["Priority", PRIORITY_CONFIG[state.priority].label], ["Fix due", draft?.extras.expectedClosure]] as Array<[string, string | undefined]>)),
-    [infoOnly ? "Shared with" : "Goes to", draft?.extras.owner?.name ?? (state.department ? DEPT_MAP[state.department]?.name : null)],
+    ["Priority", PRIORITY_CONFIG[state.priority].label],
+    ["Fix due", draft?.extras.expectedClosure],
+    ["Goes to", draft?.extras.owner?.name ?? (state.department ? DEPT_MAP[state.department]?.name : null)],
   ];
 
   const finished = created ?? state.joined;

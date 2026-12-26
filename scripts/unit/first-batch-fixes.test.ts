@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { INFO_ONLY_TAG, isInfoOnlySubcategory, isSafetyReport, releaseInfoOnly } from "../../src/lib/server/info-only";
+import { ASSESSMENT_TAG, INFO_ONLY_TAG, fileHostedClassFeedback, isSafetyReport, releaseInfoOnly } from "../../src/lib/server/info-only";
 import { isStaffRecipient } from "../../src/lib/server/mail-recipient";
 import { sendMail } from "../../src/lib/server/mail-core";
 
@@ -12,7 +12,6 @@ describe("Safety words", () => {
       "Great modifications for a previous injury",
     ]) {
       expect(isSafetyReport(t)).toBe(false);
-      expect(isInfoOnlySubcategory("Hosted Class Feedback", "Brand Feedback", t)).toBe(true);
     }
   });
   it("still catches real incidents", () => {
@@ -31,7 +30,7 @@ describe("Safety words", () => {
   });
 });
 
-describe("Leaving an information-only category", () => {
+describe("Only form assessments are information only", () => {
   const client = (row: Record<string, unknown>) => {
     const calls: { sql: string; vals: unknown[] }[] = [];
     return {
@@ -46,19 +45,25 @@ describe("Leaving an information-only category", () => {
       },
     };
   };
-  it("reopens the ticket with a new SLA", async () => {
-    const c = client({ category: "Scheduling", subcategory: null, priority: "P2", tags: [INFO_ONLY_TAG] });
+  it("reopens older feedback with a new SLA once it is recategorised", async () => {
+    const c = client({ category: "Trainer Feedback", priority: "P2", tags: [INFO_ONLY_TAG] });
     expect(await releaseInfoOnly(c as never, "t1")).toBe(true);
     const upd = c.calls.find((x) => x.sql.startsWith("update tickets"))!;
     expect(upd.vals[3]).toBe(true);
     expect(new Date(String(upd.vals[5])).getTime()).toBeGreaterThan(Date.now());
   });
-  it("leaves feedback and ordinary tickets alone", async () => {
+  it("leaves form assessments and ordinary tickets alone", async () => {
     for (const row of [
-      { category: "Trainer Feedback", subcategory: "Engagement with Clients", priority: "P3", tags: [INFO_ONLY_TAG] },
-      { category: "Brand Feedback", subcategory: "Hosted Class Feedback", priority: "P3", tags: [INFO_ONLY_TAG] },
-      { category: "Scheduling", subcategory: null, priority: "P3", tags: [] },
+      { category: "Trainer Feedback", priority: "P3", tags: [ASSESSMENT_TAG, INFO_ONLY_TAG] },
+      { category: "Scheduling", priority: "P3", tags: [ASSESSMENT_TAG, INFO_ONLY_TAG] },
+      { category: "Scheduling", priority: "P3", tags: [] },
     ]) expect(await releaseInfoOnly(client(row) as never, "t1")).toBe(false);
+  });
+  it("files hosted class feedback without closing it or taking it off the SLA", async () => {
+    const c = client({});
+    expect(await fileHostedClassFeedback(c as never, "t1")).toBe(true);
+    expect(c.calls).toHaveLength(1);
+    expect(c.calls[0].sql).not.toMatch(/info-only|set[^]*status\s*=/);
   });
 });
 

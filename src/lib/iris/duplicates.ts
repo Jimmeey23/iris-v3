@@ -1,7 +1,8 @@
 /**
  * "Already reported?": open tickets that look like the report being filed. Works on the
- * tickets the person can already see, so it never reveals one they can't open. Trainer and
- * hosted-class feedback is never offered: it is private and there is nothing to join. Pure.
+ * tickets the person can already see, so it never reveals one they can't open. Trainer
+ * feedback is never offered: it is private, and two reports in the same words can be about
+ * different trainers, so each stays its own ticket. Pure.
  */
 import type { Ticket } from "./sample-tickets";
 import { keyTerms } from "./answer-intents";
@@ -25,7 +26,7 @@ const MAX_AGE_DAYS = 60;
 const norm = (s: string | null | undefined) => (s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
 export function findDuplicates(r: NewReport, tickets: readonly Ticket[], now: Date = new Date()): DuplicateMatch[] {
-  if (r.category === "Trainer Feedback" || r.subcategory === "Hosted Class Feedback") return [];
+  if (r.category === "Trainer Feedback") return [];
   const subject = subjectOf(r.title ?? "", r.text);
   const words = new Set(keyTerms(`${r.title ?? ""} ${r.text}`));
   const out: DuplicateMatch[] = [];

@@ -1,7 +1,7 @@
 import "server-only";
 import type { PoolClient } from "pg";
 import type { IntakeRouting } from "@/lib/iris/store";
-import { applyInfoOnlyPolicy, isInfoOnlySubcategory } from "./info-only";
+import { fileHostedClassFeedback } from "./info-only";
 import { slaTargetsFor } from "./sla-targets";
 import { evaluateRoutingRules, selectBestAssignee, type AssignableEmployee, type RoutingRuleRow } from "@/lib/iris/routing-engine";
 import { decideOwnership, policyCollectedInfo, type AiRouting, type PolicyDecision } from "@/lib/iris/ownership-policy";
@@ -9,8 +9,8 @@ import { planReroute, type RerouteResult } from "@/lib/iris/reroute";
 
 /**
  * The one way a new ticket is routed and filed. The app, the assistant and email intake all
- * come through here, so department, owner, escalation chain, SLA and the information-only
- * rule cannot differ by how a ticket arrived.
+ * come through here, so department, owner, escalation chain and SLA cannot
+ * differ by how a ticket arrived.
  *
  * Every function expects `search_path` to include `iris`.
  */
@@ -211,11 +211,9 @@ export async function previewRouting(c: PoolClient, t: NewTicket): Promise<Intak
       [r.departmentCode, owner],
     )
   ).rows[0];
-  const infoOnly = isInfoOnlySubcategory(t.subcategory, t.category, `${t.title} ${t.description}`, r.priority);
-  const targets = infoOnly ? null : await slaTargetsFor(c, r.priority, new Date());
+  const targets = await slaTargetsFor(c, r.priority, new Date());
   return {
     priority: r.priority,
-    infoOnly,
     departmentCode: r.departmentCode,
     departmentName: names?.department ?? r.departmentCode,
     owner: owner ? { id: owner, name: names?.owner ?? owner, source: r.ownerSource ?? "workload" } : null,
@@ -265,8 +263,7 @@ export async function createTicket(c: PoolClient, t: NewTicket): Promise<string>
       id, targets.slaResponseTarget, targets.slaResolutionTarget,
     ]);
   }
-  // Hosted Class Feedback and the like: owners are told, nothing to resolve, no SLA.
-  await applyInfoOnlyPolicy(c, id);
+  await fileHostedClassFeedback(c, id);
   return id;
 }
 

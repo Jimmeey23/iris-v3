@@ -210,8 +210,6 @@ export interface IntakeRouting {
   alsoRuleIds?: string[];
   departmentCodes?: string[];
   decidedBy?: "ai" | "rules" | null;
-  /** Filed for people to read: nothing to resolve and no deadline. */
-  infoOnly?: boolean;
 }
 
 export interface IntakeState {
