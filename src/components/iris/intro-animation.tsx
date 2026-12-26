@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { IrisLogo } from "./iris-logo";
+import { isFestive } from "@/lib/iris/festive";
 
 /** Shared brand scene for both the introduction and real application loading. */
 export function IrisLoadingScreen({ label = "Preparing your workspace" }: { label?: string }) {
@@ -34,10 +35,12 @@ export function IntroAnimation() {
     if (sessionStorage.getItem("iris-intro-seen")) return;
     setVisible(true);
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const t1 = setTimeout(() => setExiting(true), reduced ? 300 : 1800);
-    const t2 = setTimeout(() => { setVisible(false); sessionStorage.setItem("iris-intro-seen", "1"); }, reduced ? 400 : 2300);
+    // A little longer at Christmas, so Santa is seen against the night sky.
+    const shown = reduced ? 300 : isFestive() ? 2900 : 1800;
+    const t1 = setTimeout(() => setExiting(true), shown);
+    const t2 = setTimeout(() => { setVisible(false); sessionStorage.setItem("iris-intro-seen", "1"); }, shown + (reduced ? 100 : 500));
     return () => { clearTimeout(t1); clearTimeout(t2); };
   }, []);
   if (!visible) return null;
-  return <div className={`fixed inset-0 z-[100] transition-opacity duration-500 ${exiting ? "opacity-0 pointer-events-none" : "opacity-100"}`}><IrisLoadingScreen label="Welcome to IRIS" /></div>;
+  return <div className={`fixed inset-0 z-[100] transition-opacity duration-500 ${exiting ? "opacity-0 pointer-events-none" : "opacity-100"}`}><IrisLoadingScreen label={isFestive() ? "Happy holidays from IRIS" : "Welcome to IRIS"} /></div>;
 }
