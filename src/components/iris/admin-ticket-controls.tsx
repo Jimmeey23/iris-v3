@@ -94,7 +94,7 @@ export function AdminTicketControls({
               onClick={() =>
                 ticket.resolutionSummary
                   ? run({ status: "resolved" }, "Ticket resolved")
-                  : toast.error("Add a resolution summary first - use Mark Resolved or the summary card.")
+                  : toast.error("Use Mark resolved at the top of the ticket, so there's a summary of the fix.")
               }
             >
               <CheckCircle2 className="w-3 h-3 mr-1" /> Resolve
@@ -102,7 +102,7 @@ export function AdminTicketControls({
             <Button size="sm" variant="outline" className="h-7 text-[11px]" disabled={busy} onClick={() =>
               ticket.resolutionSummary || ticket.status === "resolved"
                 ? run({ status: "closed" }, "Ticket closed")
-                : toast.error("Add a resolution summary first - use Mark Resolved or the summary card.")
+                : toast.error("Use Mark resolved at the top of the ticket, so there's a summary of the fix.")
             }>
               <XCircle className="w-3 h-3 mr-1" /> Close
             </Button>
