@@ -76,18 +76,23 @@ const FILLOUT_API = "https://api.fillout.com/v1/api";
 export function looksLikeZiteRow(payload: unknown): boolean {
   const p = obj(payload);
   const row = obj(p.assessment ?? p.record ?? p.data ?? p);
-  return "trainerName" in row && ("totalScore" in row || Object.keys(row).some((k) => /^score[A-Z]/.test(k)));
+  return "trainerName" in row && ("totalScore" in row || Object.keys(obj(row.scores)).length > 0 || Object.keys(row).some((k) => /^score[A-Z]/.test(k)));
 }
 
-/** One Zite assessment row. `totalScore` is already 0-100 on the app's own scale. */
+/**
+ * One Zite assessment row. `totalScore` is already 0-100 on the app's own scale.
+ * The app's endpoint returns flat `scorePreClass` / `keyStrengths` fields; its webhook posts
+ * the same row as `scores: { preClass }` / `strengths`. Both are read.
+ */
 export function normaliseZiteRow(raw: unknown, source: ReviewSource): NormalisedReview | null {
   const p = obj(raw);
   const r = obj(p.assessment ?? p.record ?? p.data ?? p);
   const id = str(r.id ?? r.recordId);
   const trainer = str(r.trainerName);
   if (!id || !trainer) return null;
-  const rubric: RubricRow[] = Object.entries(r)
-    .filter(([k, v]) => /^score[A-Z]/.test(k) && Number.isFinite(Number(v)))
+  const flatScores = Object.entries(r).filter(([k]) => /^score[A-Z]/.test(k));
+  const rubric: RubricRow[] = (flatScores.length ? flatScores : Object.entries(obj(r.scores)))
+    .filter(([, v]) => str(v) !== "" && Number.isFinite(Number(v)))
     .map(([k, v]) => {
       const n = Number(v);
       const weightage = ceilingFor(n);
@@ -104,7 +109,7 @@ export function normaliseZiteRow(raw: unknown, source: ReviewSource): Normalised
     at: str(r.classDate) || str(r.submittedAt),
     score: Number.isFinite(total) ? Math.round(total) : null,
     band: str(r.performanceBand),
-    strengths: str(r.keyStrengths),
+    strengths: str(r.keyStrengths) || str(r.strengths),
     improvements: str(r.areasForImprovement),
     coachingPlan: str(r.coachingActionPlan),
     rubric,

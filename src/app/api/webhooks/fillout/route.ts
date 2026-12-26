@@ -18,6 +18,10 @@ function secretMatches(supplied: string, expected: string) {
   return timingSafeEqual(a, b);
 }
 
+/** A 200 here would look like a successful delivery on the Fillout/Zite side while nothing was stored. */
+const unmatchedStudio = (studio: string, studios: string[]) =>
+  `Not imported: studio "${studio || "(blank)"}" isn't an active IRIS studio. Expected one of: ${studios.join("; ")}.`;
+
 /**
  * Fillout → trainer assessment. Configure in Fillout: Integrations → Webhook →
  *   URL:    <app>/api/webhooks/fillout
@@ -100,6 +104,7 @@ export async function POST(req: Request) {
         const review = normaliseZiteRow(payload, source);
         if (!review) throw new FilloutError("The Zite payload has no id or trainerName.");
         const saved = await saveReview(c, review, studios);
+        if (saved.outcome === "unmatched-studio") throw new FilloutError(unmatchedStudio(review.studio, studios));
         await finish(saved.outcome === "imported" ? "processed" : "ignored", saved.outcome === "imported" ? null : saved.outcome);
         return NextResponse.json({ ok: true, outcome: saved.outcome, assessmentId: saved.id ?? null, ticketId: saved.ticketId ?? null, score: review.score });
       }
@@ -117,6 +122,7 @@ export async function POST(req: Request) {
         const review = normaliseFilloutSubmission(payload, known);
         if (!review) throw new FilloutError("No submission id or trainer name was found in the submission.");
         const saved = await saveReview(c, review, studios);
+        if (saved.outcome === "unmatched-studio") throw new FilloutError(unmatchedStudio(review.studio, studios));
         await finish(saved.outcome === "imported" ? "processed" : "ignored", saved.outcome === "imported" ? null : saved.outcome);
         return NextResponse.json({ ok: true, outcome: saved.outcome, assessmentId: saved.id ?? null, ticketId: saved.ticketId ?? null, score: review.score });
       }
