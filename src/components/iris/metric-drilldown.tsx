@@ -36,7 +36,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   total: { id: "total", label: "Total", description: "Every ticket raised in IRIS, by the day it was raised. Leaves out imported history, as Analytics does.", match: (t) => !t.legacy, dateOf: (t) => t.createdAt },
   open: { id: "open", label: "Open", description: "Not yet resolved or closed", match: isOpen, dateOf: (t) => t.createdAt },
   critical: { id: "critical", label: "Critical", description: "Open P0 tickets", match: (t) => isOpen(t) && t.priority === "P0", dateOf: (t) => t.createdAt, filters: { priority: ["P0"] } },
-  escalated: { id: "escalated", label: "Escalated", description: "Open tickets escalated past their first owner", match: (t) => isEscalated(t), dateOf: (t) => t.createdAt, view: "escalations" },
+  escalated: { id: "escalated", label: "Escalated", description: "Open tickets a manager or admin is now overseeing", match: (t) => isEscalated(t), dateOf: (t) => t.createdAt, view: "escalations" },
   overdue: { id: "overdue", label: "Overdue", description: "Open tickets past their SLA resolution target", match: (t) => isPastSla(t), dateOf: (t) => t.slaResolutionTarget ?? t.createdAt, filters: { slaStatus: ["breached"] } },
   resolved: { id: "resolved", label: "Resolved", description: "Resolved or closed, by the day it was resolved", match: (t) => isDone(t) && isTracked(t), dateOf: (t) => t.resolvedAt ?? t.updatedAt, filters: { status: ["resolved", "closed"] } },
   mine: { id: "mine", label: "My Queue", description: "Open tickets you own", match: (t, me) => isOpen(t) && ownedBy(t, me), dateOf: (t) => t.createdAt, view: "my_tickets" },

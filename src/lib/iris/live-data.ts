@@ -289,6 +289,7 @@ export const ticketsApi = {
       slaStatus: string | null;
       slaResolutionTarget: string | null;
       nextEscalationAt: string | null;
+      heldUntil: string | null;
       ladder: { level: number; role: string; name: string | null }[];
       history: { level: number; toRole: string; toName: string | null; byName: string | null; reason: string; automatic: boolean; at: string }[];
     }>(`/api/tickets/${encodeURIComponent(id)}/escalation`),

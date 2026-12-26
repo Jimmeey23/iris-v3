@@ -25,7 +25,7 @@ const COLS: Col[] = [
   { key: "urgent", label: "P0/P1", hint: "Critical or high priority, still open", tone: "amber", test: (t) => isOpen(t) && (t.priority === "P0" || t.priority === "P1") },
   { key: "aging", label: "> 7 days", hint: "Open for more than a week", tone: "amber", test: (t, now) => isOpen(t) && now - new Date(t.createdAt).getTime() > 7 * DAY },
   { key: "breached", label: "Past SLA", hint: "Open and past the resolution target", tone: "rose", test: (t) => isPastSla(t) },
-  { key: "escalated", label: "Escalated", hint: "Escalated past the first owner", tone: "rose", test: (t) => isEscalated(t) },
+  { key: "escalated", label: "Escalated", hint: "Late, with a manager or admin overseeing", tone: "rose", test: (t) => isEscalated(t) },
   { key: "closed30", label: "Closed 30d", hint: "Resolved or closed in the last 30 days", tone: "emerald", test: (t, now) => isDone(t) && isTracked(t) && !!t.resolvedAt && now - new Date(t.resolvedAt).getTime() < 30 * DAY },
 ];
 

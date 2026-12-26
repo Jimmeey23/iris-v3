@@ -29,7 +29,7 @@ export const isInfoOnly = (t: Pick<RuleTicket, "tags">) => (t.tags ?? []).includ
 /** Real work IRIS measures: leaves out information-only tickets and imported history. */
 export const isTracked = (t: Pick<RuleTicket, "tags" | "legacy">) => !isInfoOnly(t) && !t.legacy;
 
-/** Open and moved past its first owner. */
+/** Open, with a manager or admin overseeing its owner. */
 export const isEscalated = (t: RuleTicket) => isOpen(t) && (t.status === "escalated" || (t.escalationLevel ?? 0) > 0);
 
 /** Open and past its resolution target. A paused clock is never past it. */

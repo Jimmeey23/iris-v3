@@ -23,6 +23,10 @@ const KNOWN_EVENTS = [
   "New comment",
   "Owner added",
   "Department added",
+  "Update due",
+  "Update missed",
+  "Not made safe",
+  "Late ticket review",
 ];
 
 export function NotificationsSettings() {

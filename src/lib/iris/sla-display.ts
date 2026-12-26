@@ -14,12 +14,12 @@ export type SlaRule = {
   businessHoursOnly: boolean;
 };
 
-/** Defaults match db/migrations-sla-tightened-targets.sql; replaced by live values at sign-in. */
+/** Defaults match db/migrations-sla-updated-targets.sql; replaced by live values at sign-in. */
 const RULES: Record<Priority, SlaRule> = {
-  P0: { responseMins: 30, resolutionMins: 480, responseDays: null, resolutionDays: null, businessHoursOnly: false },
-  P1: { responseMins: 120, resolutionMins: 840, responseDays: null, resolutionDays: 1, businessHoursOnly: true },
-  P2: { responseMins: 240, resolutionMins: 2520, responseDays: null, resolutionDays: 3, businessHoursOnly: true },
-  P3: { responseMins: 840, resolutionMins: 4200, responseDays: 1, resolutionDays: 5, businessHoursOnly: true },
+  P0: { responseMins: 30, resolutionMins: 2880, responseDays: null, resolutionDays: null, businessHoursOnly: false },
+  P1: { responseMins: 120, resolutionMins: 2520, responseDays: null, resolutionDays: 3, businessHoursOnly: true },
+  P2: { responseMins: 240, resolutionMins: 4200, responseDays: null, resolutionDays: 5, businessHoursOnly: true },
+  P3: { responseMins: 840, resolutionMins: 5880, responseDays: 1, resolutionDays: 7, businessHoursOnly: true },
 };
 let hours: BusinessHoursMap | null = null;
 
@@ -36,6 +36,9 @@ export function setSlaRules(rows: Array<Record<string, any>>, businessHours?: un
   }
   if (businessHours && typeof businessHours === "object") hours = businessHours as BusinessHoursMap;
 }
+
+/** Studio opening hours as set in Settings, for counting working days on screen. */
+export const studioHours = () => hours;
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 

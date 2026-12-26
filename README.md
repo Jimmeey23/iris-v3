@@ -19,7 +19,7 @@ Knowledge → Video tutorials (also available from the toolbar film icon) opens 
 
 The AI helpers live in `src/lib/server/ai-assist.ts`. If AI is switched off, over budget or failing, updates and search fall back to rules; photos are still attached but not read. Only trainer assessments from the Fillout and Zite forms are information-only; every other report, including hosted-class and trainer feedback, is a regular ticket with an owner and a deadline. Nothing is sent to members.
 
-**Tickets about a trainer** (`src/lib/iris/trainer-routing.ts`) go to that trainer's reporting manager, then Anisha, then Mitali. Any admin can also be given one. The server refuses anyone else on every path that sets an owner: filing, reassigning, recategorising, email intake and automatic escalation. The managers can only open these tickets once `db/migrations-trainer-managers-access.sql` has been applied; until then only admins can.
+**Tickets about a trainer** (`src/lib/iris/trainer-routing.ts`) go to that trainer's reporting manager, then Anisha, then Mitali. Any admin can also be given one. The server refuses anyone else on every path that sets an owner: filing, reassigning, recategorising, email intake and automatic escalation. `db/migrations-trainer-managers-access.sql` lets those managers open the trainer tickets they own, except any that are about themselves; without it only admins can.
 
 **Members affected.** When a report says members are affected, a draft can still be made, but the ticket can't be raised until it says who (names or a rough number) and how badly the class was disrupted. P0 tickets are never held up.
 
@@ -142,15 +142,30 @@ escalation and the outbox drain. Two drivers, one implementation:
 ### SLA and escalation
 
 - The sweep marks open tickets `at_risk` at 75 % of their resolution window and
-  `breached` past the target, notifying once per transition (the dedupe key embeds the
-  target timestamp).
-- A breached, unresolved ticket escalates up the line: **level 1 → the owner's
-  reporting manager** (`employees.reporting_manager`), **level 2 → the department
-  head**, capped by `ops.escalation_max_level`. Level N fires
-  `ops.escalate_after_breach_hours × N` past the target. Each step reassigns the
-  ticket, writes `escalation_log` + a ticket activity and notifies the new owner. The
-  reassignment is a conditional update on the exact level — two sweeps cannot both win,
-  and a ticket never skips a level.
+  `breached` past the target.
+- **The owner stays the owner** until the ticket is closed. Escalating adds an *overseer*
+  beside them (`assignee_ids` + `collected_info._overseers`), whose job is to unblock,
+  approve more time, or formally take over with a reason. Lateness stays on the record of
+  whoever owned the ticket when it went late.
+- **Levels** come in 1, 3 and 5 open studio days after the deadline: the routing rulebook's
+  next person or the owner's reporting manager, then the department head, then an admin
+  (`raise()` in `src/lib/server/oversight.ts`). P0 climbs every
+  `ops.escalate_after_breach_hours`, day and night. Tickets about a trainer only ever go to
+  Anisha, then Mitali. Capped by `ops.escalation_max_level`; after that everyone on the
+  ticket gets a weekly review notice. Each step is a conditional update on the exact level,
+  so two sweeps cannot both win and a ticket never skips a level.
+- **A late ticket needs an answer**: what is holding it up, and a new date. The first answer
+  per deadline holds off the next escalation until that date, for at most 3 working days
+  (not for P0).
+- **Updates** are due every working day for P1, every 2 for P2, every 3 for P3, and every 4
+  hours for a P0 until it is marked safe (due within 8 hours). A missed one reminds the
+  owner; if that goes unanswered for another turn, their manager hears too.
+- Reminders go out once each (`sla_trigger_log`), in studio hours only except for P0. The
+  rules are in `src/lib/iris/accountability.ts`, the sending in
+  `src/lib/server/accountability-sweep.ts`, the weekly scoreboard in
+  `src/lib/iris/scoreboard.ts`.
+- `scripts/hand-back-escalated.mts` gives tickets escalated before this rule back to their
+  original owners (dry run unless `--apply`).
 
 ## Rate limiting
 

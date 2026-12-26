@@ -3,13 +3,15 @@ import { asSystem, withUser } from "@/lib/server/db";
 import { TRAINING_LEADS } from "@/lib/iris/trainer-routing";
 import { dbError, requireSession } from "@/lib/server/auth";
 import { notifyTicketEvent } from "@/lib/server/notify";
+import { OVERSEES } from "@/lib/server/oversight";
 import { RateLimitError, enforceRateLimit, userKey } from "@/lib/server/rate-limit";
 
 /**
  * GET: what the SLA breach banner needs for the signed-in person.
  *   breaches         - open tickets they own that are past their SLA (RLS decides visibility,
  *                      so admin-only categories never reach non-admins)
- *   pendingApprovals - extension requests waiting on them as reporting manager
+ *   pendingApprovals - extension requests waiting on them as reporting manager, or on a
+ *                      ticket they oversee
  *
  * POST { ticketId, hours, reason }: ask the reporting manager for more time.
  * Nothing is added to the SLA until the manager approves (see ./[id]/route.ts).
@@ -35,7 +37,8 @@ export async function GET() {
               -- since been given is history, not an alarm.
               and (t.sla_status = 'breached' or t.sla_resolution_target < now()
                    or (t.first_response_at is null and t.sla_response_target < now()))
-              and (t.assignee_id = $1 or $1 = any(coalesce(t.assignee_ids, '{}')))
+              -- An overseer's name is on the ticket too, but the delay is the owner's.
+              and (t.assignee_id = $1 or ($1 = any(coalesce(t.assignee_ids, '{}')) and not ${OVERSEES}))
             order by t.sla_resolution_target asc nulls last
             limit 200`,
           [session.employee_id],
@@ -50,7 +53,8 @@ export async function GET() {
              from sla_extension_requests r
              join tickets t on t.id = r.ticket_id
              left join employees e on e.id = r.requester_employee_id
-            where r.status = 'pending' and r.approver_employee_id = $1
+            where r.status = 'pending' and r.requester_employee_id is distinct from $1
+              and (r.approver_employee_id = $1 or ${OVERSEES})
               and (t.category is distinct from 'Trainer Feedback' or $2)
             order by r.created_at asc
             limit 100`,

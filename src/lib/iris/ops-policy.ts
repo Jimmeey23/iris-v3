@@ -6,6 +6,8 @@
  * the server modules (outbox, sweeps, rate-limit) stay thin executors.
  */
 
+import { addSlaBusinessDays, type BusinessHoursMap } from "./sla-calculator";
+
 // -----------------------------------------------------------------------------------------
 // Outbox
 // -----------------------------------------------------------------------------------------
@@ -106,7 +108,14 @@ export type EscalationTicket = {
   escalationLevel: number;
   /** When the previous automatic/manual escalation happened, if any. */
   lastEscalatedAt?: Date | string | null;
+  /** P0 climbs on the clock, day and night; everything else in open studio days. */
+  priority?: string;
+  /** The owner gave a new date: nothing climbs before then. */
+  holdUntil?: Date | string | null;
 };
+
+/** Open studio days past the deadline at which each level is brought in. */
+export const ESCALATION_STEP_DAYS = [1, 3, 5];
 
 /** No escalation level may follow the previous one (or the breach) in under this many hours. */
 export const MIN_ESCALATION_GAP_HOURS = 6;
@@ -122,6 +131,8 @@ export type EscalationSettings = {
   afterBreachHours: number;
   /** Escalation stops at this level. */
   maxLevel: number;
+  /** Studio hours, for counting open days. */
+  hours?: BusinessHoursMap | null;
 };
 
 /**
@@ -131,7 +142,7 @@ export type EscalationSettings = {
  * level, only while the level cap allows. Level 1 fires `gap` hours past the target; every
  * later level also waits `gap` hours after the previous escalation, so a ticket found long
  * after its breach climbs one level per gap instead of all at once. `gap` is never below
- * MIN_ESCALATION_GAP_HOURS.
+ * MIN_ESCALATION_GAP_HOURS. That is for P0; other priorities use ESCALATION_STEP_DAYS.
  * The manager resolution (reporting manager → department head → admin) happens in SQL;
  * this decides *whether* to escalate.
  */
@@ -153,6 +164,15 @@ export function escalationDecision(
 /** When the next level becomes due (ignores status / cap checks). */
 export function nextEscalationDue(t: EscalationTicket, s: EscalationSettings): Date | null {
   if (!t.slaResolutionTarget) return null;
+  const held = t.holdUntil ? new Date(t.holdUntil).getTime() : 0;
+  if (t.priority && t.priority !== "P0") {
+    const step = (n: number) => ESCALATION_STEP_DAYS[n] ?? ESCALATION_STEP_DAYS.at(-1)! + 2 * (n - ESCALATION_STEP_DAYS.length + 1);
+    const due = addSlaBusinessDays(new Date(t.slaResolutionTarget), step(t.escalationLevel), s.hours).getTime();
+    // A ticket found long after its deadline still climbs one step at a time.
+    const gap = step(t.escalationLevel) - (t.escalationLevel ? step(t.escalationLevel - 1) : 0);
+    const afterLast = t.lastEscalatedAt ? addSlaBusinessDays(new Date(t.lastEscalatedAt), gap, s.hours).getTime() : 0;
+    return new Date(Math.max(due, afterLast, held));
+  }
   const gapMs = escalationGapHours(s.afterBreachHours) * 3_600_000;
   const fromTarget = new Date(t.slaResolutionTarget).getTime() + gapMs * (t.escalationLevel + 1);
   const fromLast = t.lastEscalatedAt ? new Date(t.lastEscalatedAt).getTime() + gapMs : 0;
@@ -160,10 +180,12 @@ export function nextEscalationDue(t: EscalationTicket, s: EscalationSettings): D
 }
 
 /** Human-readable reason stored on the escalation_log row and the ticket activity. */
-export function escalationReason(level: number, afterHours: number): string {
-  return level === 1
-    ? `Automatic escalation level 1: SLA unresolved more than ${afterHours}h past the resolution target.`
-    : `Automatic escalation level ${level}: still unresolved ${afterHours}h after level ${level - 1}.`;
+export function escalationReason(level: number, afterHours: number, priority?: string): string {
+  if (priority && priority !== "P0") {
+    const d = ESCALATION_STEP_DAYS[level - 1] ?? ESCALATION_STEP_DAYS.at(-1)!;
+    return `Still open ${d} working day${d === 1 ? "" : "s"} after its deadline (level ${level}).`;
+  }
+  return `Critical, and still open ${afterHours * level} hours after its deadline (level ${level}).`;
 }
 
 // -----------------------------------------------------------------------------------------

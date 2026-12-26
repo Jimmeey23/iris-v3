@@ -225,7 +225,7 @@ export function OverviewView() {
     { id: "total", icon: TicketIcon, caption: "raised · 7-day trend", tooltip: "All tickets across all studios" },
     { id: "open", icon: Activity, caption: "active queue", tooltip: "Tickets not yet resolved" },
     { id: "critical", icon: Flame, caption: "open P0", tooltip: "Open P0 tickets" },
-    { id: "escalated", icon: AlertTriangle, caption: "open, escalated", tooltip: "Open tickets escalated past their first owner" },
+    { id: "escalated", icon: AlertTriangle, caption: "open, escalated", tooltip: "Open tickets a manager or admin is now overseeing" },
     { id: "overdue", icon: Clock, caption: "open, SLA breached", tooltip: "Open tickets past their SLA target" },
     { id: "resolved", icon: CheckCircle2, caption: "resolved · 7-day trend", tooltip: "Tickets resolved or closed" },
     { id: "mine", icon: Target, caption: "open, yours", tooltip: "Open tickets you own" },

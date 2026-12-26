@@ -17,6 +17,10 @@ export type NotifyEvent =
   | "escalated"
   | "sla_at_risk"
   | "sla_breached"
+  | "update_due"
+  | "update_missed"
+  | "safety_overdue"
+  | "late_review"
   | "sla_extension_requested"
   | "sla_extension_decided";
 
@@ -35,6 +39,10 @@ export const RULE_EVENT: Record<NotifyEvent, string> = {
   escalated: "Ticket escalated",
   sla_at_risk: "SLA approaching",
   sla_breached: "SLA breached",
+  update_due: "Update due",
+  update_missed: "Update missed",
+  safety_overdue: "Not made safe",
+  late_review: "Late ticket review",
   sla_extension_requested: "SLA extension requested",
   sla_extension_decided: "SLA extension decided",
 };
@@ -59,3 +67,8 @@ export function statusEvent(from: string | null | undefined, to: string): Notify
       return null;
   }
 }
+
+/** On unless Settings says otherwise, even before a rule has been saved for them. */
+export const ON_BY_DEFAULT = new Set<NotifyEvent>([
+  "owner_added", "department_added", "sla_extension_requested", "sla_extension_decided", "update_due", "update_missed", "safety_overdue", "late_review",
+]);

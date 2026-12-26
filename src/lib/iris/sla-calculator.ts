@@ -168,6 +168,17 @@ export function addSlaBusinessDays(start: Date, days: number, businessHours?: Bu
   return new Date((istMins - IST_OFFSET_MINS) * 60_000);
 }
 
+/** Whether the studio is open at `at`. With every day set to Closed there is no quiet time. */
+export function isOpenAt(at: Date, businessHours?: BusinessHoursMap | null): boolean {
+  const schedule = buildSchedule(businessHours);
+  if (!schedule) return true;
+  const mins = Math.floor(at.getTime() / 60_000) + IST_OFFSET_MINS;
+  const day = Math.floor(mins / 1440);
+  const w = schedule[DAY_NAMES[(((day + 4) % 7) + 7) % 7]];
+  const m = mins - day * 1440;
+  return Boolean(w && m >= w.openMin && m < w.closeMin);
+}
+
 export function computeSlaTargets(opts: {
   createdAt?: Date;
   responseTargetMins: number;

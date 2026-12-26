@@ -1,9 +1,10 @@
 "use client";
 
 import * as React from "react";
-import { CheckCircle2 } from "lucide-react";
+import { CheckCircle2, ShieldAlert, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Ticket } from "@/lib/iris/sample-tickets";
+import { safety } from "@/lib/iris/accountability";
 import { spanLabel } from "@/lib/iris/today";
 import { formatDateTime } from "@/lib/iris/utils";
 import { cn } from "@/lib/utils";
@@ -40,13 +41,15 @@ function stop(p: { target: number | null; finished: number | null; now: number; 
 }
 
 /** The ticket's time on one line: reported, first reply, fixed, and how much of each has gone. */
-export function TicketClock({ ticket, paused, done, canAcknowledge, busy, onAcknowledge }: {
+export function TicketClock({ ticket, paused, done, canAcknowledge, busy, onAcknowledge, onMadeSafe }: {
   ticket: Ticket;
   paused: boolean;
   done: boolean;
   canAcknowledge: boolean;
   busy: boolean;
   onAcknowledge: () => void;
+  /** Given when this person can mark a critical ticket safe; resolves true once saved. */
+  onMadeSafe?: (note: string) => Promise<boolean>;
 }) {
   const [now, setNow] = React.useState(() => Date.now());
   React.useEffect(() => {
@@ -79,6 +82,7 @@ export function TicketClock({ ticket, paused, done, canAcknowledge, busy, onAckn
         <StopText s={reply} className="text-center" />
         <StopText s={fix} className="text-right" />
       </dl>
+      <MadeSafe ticket={ticket} now={now} done={done} busy={busy} onMadeSafe={onMadeSafe} />
       {(canAcknowledge || (!done && ticket.slaStatus !== "breached")) && (
         <div className="mt-3 flex items-center justify-center gap-3 empty:hidden">
           {canAcknowledge && (
@@ -90,6 +94,38 @@ export function TicketClock({ ticket, paused, done, canAcknowledge, busy, onAckn
         </div>
       )}
     </section>
+  );
+}
+
+/** Critical tickets have two jobs: make it safe within hours, then fix it properly. */
+function MadeSafe({ ticket, now, done, busy, onMadeSafe }: { ticket: Ticket; now: number; done: boolean; busy: boolean; onMadeSafe?: (note: string) => Promise<boolean> }) {
+  const [note, setNote] = React.useState<string | null>(null);
+  const s = safety(ticket);
+  if (!s || (done && !s.done)) return null;
+  if (s.done) {
+    return (
+      <p className="mt-4 flex items-start gap-2 rounded-lg bg-emerald-500/10 px-3 py-2.5 text-[13px] text-emerald-800 dark:text-emerald-300 [overflow-wrap:anywhere]">
+        <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
+        <span><b className="font-semibold">Made safe {formatDateTime(s.done.at)}.</b> {s.done.note}</span>
+      </p>
+    );
+  }
+  const left = +s.dueAt - now;
+  return (
+    <div className="mt-4 rounded-lg bg-rose-500/10 px-3 py-2.5 space-y-2">
+      <div className="flex items-center gap-x-3 gap-y-2 flex-wrap text-[13px] text-rose-700 dark:text-rose-300">
+        <ShieldAlert className="w-4 h-4 shrink-0" />
+        <span className="flex-1 basis-52"><b className="font-semibold">{left < 0 ? `Not made safe, ${spanLabel(-left)} late.` : `Make it safe within ${spanLabel(left)}.`}</b> The full fix can follow.</span>
+        {onMadeSafe && note === null && <Button size="sm" className="h-8 text-[12.5px]" disabled={busy} onClick={() => setNote("")}>It&apos;s safe now</Button>}
+      </div>
+      {onMadeSafe && note !== null && (
+        <form className="flex gap-2 flex-wrap" onSubmit={(e) => { e.preventDefault(); if (note.trim().length >= 5) void onMadeSafe(note.trim()).then((ok) => ok && setNote(null)); }}>
+          <input autoFocus aria-label="What was done to make it safe" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="What was done? e.g. Bike taken off the floor" className="h-9 min-w-0 flex-1 basis-52 rounded-md border border-border bg-card px-3 text-[13px] focus:outline-none focus:border-primary" />
+          <Button type="submit" size="sm" className="h-9 text-[12.5px]" disabled={busy || note.trim().length < 5}>Save</Button>
+          <Button type="button" size="sm" variant="ghost" className="h-9 text-[12.5px]" onClick={() => setNote(null)}>Cancel</Button>
+        </form>
+      )}
+    </div>
   );
 }
 

@@ -7,6 +7,7 @@ import { evaluateRoutingRules, selectBestAssignee, type AssignableEmployee, type
 import { decideOwnership, policyCollectedInfo, type AiRouting, type PolicyDecision } from "@/lib/iris/ownership-policy";
 import { planReroute, type RerouteResult } from "@/lib/iris/reroute";
 import { isAboutTrainer, statedTrainer, trainerRouteFor } from "@/lib/iris/trainer-routing";
+import { accountableOwner, isPastDue, ownersOf, storedOverseers } from "@/lib/iris/accountability";
 import { readStaff } from "./trainer-owners";
 
 /**
@@ -312,8 +313,21 @@ type RoutingRow = {
   category: string; subcategory: string | null; studio_code: string | null; title: string; description: string | null;
   department_code: string | null; assignee_id: string | null; assignee_ids: string[] | null; escalation_level: number; status: string;
   tags: string[] | null; collected_info: Record<string, any> | null; metadata: Record<string, any> | null;
+  sla_status: string | null; sla_resolution_target: Date | null;
 };
-const ROUTING_COLUMNS = "category, subcategory, studio_code, title, description, department_code, assignee_id, assignee_ids, escalation_level, status, tags, collected_info, metadata";
+const ROUTING_COLUMNS = "category, subcategory, studio_code, title, description, department_code, assignee_id, assignee_ids, escalation_level, status, tags, collected_info, metadata, sla_status, sla_resolution_target";
+
+const heldBy = (t: RoutingRow) => ({
+  assigneeId: t.assignee_id ?? undefined, assigneeIds: t.assignee_ids ?? [], escalationLevel: t.escalation_level,
+  collectedInfo: t.collected_info ?? undefined, slaResolutionTarget: t.sla_resolution_target ?? undefined,
+}) as Parameters<typeof accountableOwner>[0];
+
+/** Handed on after its deadline: the delay stays on the record of whoever had it then. */
+function lateOwner(t: RoutingRow, nextOwner: string | null): Record<string, unknown> {
+  if (!t.assignee_id || !t.sla_resolution_target || nextOwner === t.assignee_id) return {};
+  if (!isPastDue({ slaResolutionTarget: t.sla_resolution_target, slaStatus: t.sla_status, status: t.status } as unknown as Parameters<typeof isPastDue>[0])) return {};
+  return { _late_owner: { id: accountableOwner(heldBy(t)), target: new Date(t.sla_resolution_target).toISOString() } };
+}
 
 /** Read before an edit and hand to rerouteTicket after it. */
 export async function routingFacts(c: PoolClient, id: string): Promise<RoutingRow | null> {
@@ -363,10 +377,17 @@ async function keepToTrainerManagers(c: PoolClient, id: string, before: RoutingR
   const had = [...new Set([now.assignee_id, ...(now.assignee_ids ?? [])].filter((x): x is string => Boolean(x)))];
   const kept = had.filter((x) => route.allowed.includes(x));
   if (kept.length && kept.length === had.length) return;
-  const owners = kept.length ? kept : route.owners;
+  // Someone overseeing it stays an overseer; losing the owner doesn't make them the owner.
+  const keptOwners = ownersOf(heldBy(now)).filter((x) => route.allowed.includes(x));
+  const owners = keptOwners.length ? keptOwners : route.owners;
+  const overseers = storedOverseers(now.collected_info).filter((o) => route.allowed.includes(o.id) && !owners.includes(o.id));
+  const watching = overseers.filter((o) => o.level <= now.escalation_level).map((o) => o.id);
   await c.query(
     `update tickets set assignee_id = $2, assignee_ids = $3, collected_info = coalesce(collected_info, '{}'::jsonb) || $4::jsonb where id = $1`,
-    [id, owners[0], owners, JSON.stringify(policy ? policyCollectedInfo(policy) : {})],
+    [
+      id, owners[0], [...new Set([...owners, ...watching])],
+      JSON.stringify({ ...(policy ? policyCollectedInfo(policy) : {}), ...(now.collected_info?._overseers ? { _overseers: overseers } : {}), ...lateOwner(now, owners[0]) }),
+    ],
   );
   await c.query(
     `insert into ticket_activities (ticket_id, activity_type, description, actor_name) values ($1, 'reassigned', $2, 'IRIS')`,
@@ -400,9 +421,9 @@ async function reroute(c: PoolClient, id: string, before: RoutingRow): Promise<R
             escalation_level = 0,
             status = case when status = 'escalated' then 'open' else status end,
             collected_info = (coalesce(collected_info, '{}'::jsonb)
-              - '_escalation_l2' - '_escalation_l3' - '_escalation_chain' - '_escalation_owners' - '_routed_by_rule') || $6::jsonb
+              - '_escalation_l2' - '_escalation_l3' - '_escalation_chain' - '_escalation_owners' - '_overseers' - '_routed_by_rule') || $6::jsonb
       where id = $1`,
-    [id, p.assigneeId, p.ownerIds, p.departmentCodes[0], p.departmentCodes, JSON.stringify(policyCollectedInfo(p))],
+    [id, p.assigneeId, p.ownerIds, p.departmentCodes[0], p.departmentCodes, JSON.stringify({ ...policyCollectedInfo(p), ...lateOwner(now, p.assigneeId) })],
   );
   await c.query(
     `insert into ticket_activities (ticket_id, activity_type, description, actor_name) values ($1, 'reassigned', $2, 'IRIS')`,
@@ -434,14 +455,15 @@ async function handToDepartment(c: PoolClient, id: string, departmentCode: strin
   const settings = await routingSettings(c);
   const owner = (await ownerInDepartment(c, { departmentCode, studioCode: t.studio_code }, settings.flags))?.id;
   if (!owner) return;
+  const facts = await routingFacts(c, id);
   await c.query(
     `update tickets
         set assignee_id = $2, assignee_ids = array[$2]::text[], escalation_level = 0,
             status = case when status = 'escalated' then 'open' else status end,
             collected_info = (coalesce(collected_info, '{}'::jsonb)
-              - '_escalation_l2' - '_escalation_l3' - '_escalation_chain' - '_escalation_owners' - '_ownership_rule' - '_routed_by_rule')
-              || jsonb_build_object('_routing', jsonb_build_object('decided_by', 'manual', 'department', $3::text, 'owner', $2::text))
+              - '_escalation_l2' - '_escalation_l3' - '_escalation_chain' - '_escalation_owners' - '_overseers' - '_ownership_rule' - '_routed_by_rule')
+              || jsonb_build_object('_routing', jsonb_build_object('decided_by', 'manual', 'department', $3::text, 'owner', $2::text)) || $4::jsonb
       where id = $1`,
-    [id, owner, departmentCode],
+    [id, owner, departmentCode, JSON.stringify(facts ? lateOwner(facts, owner) : {})],
   );
 }

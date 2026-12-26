@@ -38,6 +38,10 @@ describe("Notification status events", () => {
       "escalated",
       "sla_at_risk",
       "sla_breached",
+      "update_due",
+      "update_missed",
+      "safety_overdue",
+      "late_review",
       "sla_extension_requested",
       "sla_extension_decided",
     ] as const;

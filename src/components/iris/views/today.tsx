@@ -13,6 +13,8 @@ import { useAppStore } from "@/lib/iris/store";
 import { buildToday, type TodayGroup, type TodayItem } from "@/lib/iris/today";
 import { EMPLOYEE_MAP, STUDIO_MAP, type Employee } from "@/lib/iris/types";
 import { ownerOptions } from "@/lib/iris/owner-options";
+import { studioHours } from "@/lib/iris/sla-display";
+import { ScoreboardCard } from "@/components/iris/scoreboard-card";
 import { cn } from "@/lib/utils";
 
 const PAGE = 15;
@@ -34,7 +36,7 @@ export function TodayView() {
 
   const lists = React.useMemo(() => {
     void dataVersion; // ALL_TICKETS changes in place
-    const build = (scope: "mine" | "all") => buildToday(ALL_TICKETS, { me: me.id, scope, canAssign, ownerName: (id) => EMPLOYEE_MAP[id]?.name ?? null });
+    const build = (scope: "mine" | "all") => buildToday(ALL_TICKETS, { me: me.id, scope, canAssign, ownerName: (id) => EMPLOYEE_MAP[id]?.name ?? null, hours: studioHours() });
     return { mine: build("mine"), all: build("all") };
   }, [dataVersion, me.id, canAssign]);
   const patterns = React.useMemo(() => {
@@ -97,6 +99,8 @@ export function TodayView() {
       ) : (
         GROUPS.map((g) => <Group key={`${g.id}:${scope}`} group={g} items={list[g.id]} canAssign={canAssign} />)
       )}
+
+      <ScoreboardCard />
 
       {fixing && <RootCauseDialog pattern={fixing} studioName={studioName} onClose={() => setFixing(null)} />}
     </div>
