@@ -130,7 +130,8 @@ For each report decide:
 5. confidence - honest 0 to 1. Below 0.6 when the report could reasonably fit two subcategories.
 6. answers - fill every field from the Field catalogue that the message states or clearly implies (e.g. "since Monday" → sinceWhen, "two members complained" → membersComplained=Yes). For fields with [options], use one option exactly as written. Never guess: leave out anything the message does not say.
 7. relevant_fields - the 3-5 Field catalogue keys most needed to act on THIS issue (e.g. an AC leak: acUnit, acIssue, usable, memberImpact). Pick only fields that fit the issue; skip member/complaint fields when the problem is in a staff-only area such as an office.
-If the report is too vague to classify, set understood=false and ask one short, specific question.
+Judge understood ONLY by whether you can tell what kind of problem it is. Missing names, class, time, studio or detail is NOT vague: the form asks for those next. "Member reported trainer misbehaviour in class today" is understood (Trainer Feedback, trainer conduct). Physical, sexual or threatening misconduct by anyone is a safety and harassment report, never trainer feedback.
+Only when no kind of problem can be made out ("there's an issue", "please help") set understood=false and ask one short, specific question.
 
 Studios: ${studios}
 

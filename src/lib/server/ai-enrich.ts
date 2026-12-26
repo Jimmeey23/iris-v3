@@ -84,8 +84,8 @@ Rules:
 - Use only what the ticket says. Never invent names, amounts, dates or outcomes. If something isn't stated, leave it out or list it under unknowns.
 - title: specific and scannable, max 90 characters, e.g. "Transfer 4 remaining classes to sister while travelling – Kwality House". No ticket numbers, no "Re:"/"Fwd:".
 - summary: 2-3 sentences, plain English, third person, no greeting or sign-off.
-- facts: short label + value pairs for things stated in the text (Member, Amount, Package, Valid till, Class, Trainer, Staff involved…). Keep amounts with ₹. Leave out routing metadata the ticket already shows (owner, department, "Reported by", email subject, issue type, studio) and anything obvious from the title. At most 8.
-- unknowns: at most 4 short items staff need to act and the text doesn't give (e.g. "Membership expiry date"). Empty if nothing important is missing.
+- facts: short label + value pairs for things stated in the text (Member, Amount, Package, Valid till, Class, Trainer, Staff involved…). Keep amounts with ₹. Always include every person the text names, with their role as the label (e.g. "Instructor: Siya", "Member: Riya Shah", "Informed: Shifa"), and how many members or classes were affected if stated. Leave out routing metadata the ticket already shows (owner, department, "Reported by", email subject, issue type, studio) and anything obvious from the title. At most 12.
+- unknowns: at most 4 short items staff need to act and the text doesn't give (e.g. "Membership expiry date"). If a person matters but is only described by role ("the instructor", "a member"), list their name first. Empty if nothing important is missing.
 - category / subcategory: classify by what the problem IS. Copy both exactly from the Taxonomy. Class formats (Barre, PowerCycle, Strength…) are also class and room names: "can't book PowerCycle" is a booking issue, not a bike repair. confidence below 0.6 when two subcategories fit equally.
 - resolution_questions: pick the 2-3 questions from the Close-out question library that best prove THIS ticket was handled properly, in order of importance. Match what the problem actually is (a lost item → item_status, checks_done, member_informed; a broken bike → fixed_by, cost, verified; a refund → txn_ref, amount, member_informed). Never pick a question that cannot apply (no Momence booking question for a lost item or a repair).
 - custom_resolution_question: only when a fact essential to closing this ticket is not covered by the library, one short question (max 120 characters). Otherwise null.
@@ -177,7 +177,7 @@ function toTicketAi(e: Enrichment, current: { category: string | null; subcatego
     facts: e.facts
       .map((f) => ({ label: clip(f.label, 40), value: clip(f.value, 200) }))
       .filter((f) => f.label && f.value)
-      .slice(0, 8),
+      .slice(0, 12),
     unknowns: e.unknowns.map((x) => clip(x, 80)).filter(Boolean).slice(0, 4),
     suggestion:
       validPair && differs && e.confidence >= SUGGEST_AT

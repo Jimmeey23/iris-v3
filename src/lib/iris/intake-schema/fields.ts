@@ -46,7 +46,10 @@ const LIST: FieldDef[] = [
   chips("recurrence", "Happened before?", ["First time", "Happened before", "Keeps recurring"], { ask: "Is this the first time, or has it happened before?" }),
   chips("reportedBy", "Who raised it", ["I noticed it", "Member", "Trainer", "Front desk", "Housekeeping", "Studio manager", "Vendor"], { ask: "Who first raised this?" }),
 
+  f("raisedByName", "Name of who raised it", "text", { placeholder: "e.g. the instructor's or member's name", showIf: { key: "reportedBy", in: ["Member", "Trainer", "Front desk", "Housekeeping", "Vendor"] }, ask: "What's the name of the person who raised it?" }),
+
   // ── Impact on members ──
+  f("affectedMembers", "Members affected", "text", { placeholder: "Names, or roughly how many", showIf: { key: "memberImpact", in: ["Yes, significantly", "Yes, slightly"] }, ask: "Which members were affected?" }),
   chips("memberImpact", "Affecting member experience?", ["Yes, significantly", "Yes, slightly", "Not yet", "No"], { ask: "Is this affecting the member experience?" }),
   chips("impact", "Impact", ["One client", "Several clients", "Whole class", "Studio can't run classes"], { ask: "How many people does this affect?" }),
   chips("classesAffected", "Classes affected", ["None", "Next class only", "Several classes today", "All classes until fixed"], { ask: "Which classes are affected?" }),

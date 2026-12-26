@@ -274,13 +274,17 @@ export async function POST(request: Request) {
     if (!ai.understood || !known) {
       // AI couldn't place it: offer the rules' guesses alongside its question.
       const det = await rulesClassify();
+      const mapped = det.candidates.map((cand) => preview(cand, resolvedStudio, undefined, null));
+      // A keyword rule that fired is still worth offering as the starting point.
+      const bestGuess = det.confident && det.candidates[0]?.via === "keywords";
       return NextResponse.json({
-        candidates: det.candidates.map((cand) => preview(cand, resolvedStudio, undefined, null).candidate),
+        candidates: mapped.map((m) => m.candidate),
         confident: false,
+        bestGuess,
         taxonomy: det.taxonomy,
         fields: { ...fields, ...pastedFields, studioCode: resolvedStudio },
         question: ai.clarifying_question,
-        routing: null,
+        routing: bestGuess ? mapped[0]?.routing ?? null : null,
         source: "ai",
       });
     }
@@ -318,6 +322,8 @@ export async function POST(request: Request) {
     return NextResponse.json({
       candidates: [top.candidate, ...alternatives],
       confident,
+      // Sure enough to start from, not sure enough to state: the card says it is a guess.
+      bestGuess: !confident && ai.confidence >= 0.3,
       confidence: ai.confidence,
       taxonomy: tax.categories,
       fields: {

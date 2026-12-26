@@ -75,6 +75,8 @@ import { restoreSavedChat, saveChat } from "@/lib/iris/chat-persist";
 type ClassifyResponse = {
   candidates: Array<{ category: string; subcategory: string | null; department: string | null; priority: "P0" | "P1" | "P2" | "P3" }>;
   confident: boolean;
+  /** Not certain, but good enough to start the card from. */
+  bestGuess?: boolean;
   taxonomy: IntakeTaxonomy;
   fields?: { studioCode?: string; area?: string; when?: string; classFormat?: string; trainerName?: string; clientName?: string; title?: string; summary?: string; memberEmail?: string; memberPhone?: string; urgent?: "P0" | "P1"; answers?: Record<string, string>; aiFields?: import("@/lib/iris/intake-schema").AiFields };
   question?: string | null;
@@ -425,7 +427,8 @@ export function AIAssistantView() {
     const shown = await readPhotos();
     const text = shown ? `${typed}\nPhoto shows: ${shown}` : typed;
     const r = await api<ClassifyResponse>("/api/intake/classify", { method: "POST", json: { text } });
-    const top = r.confident ? r.candidates[0] : undefined;
+    // A best guess the reporter can change beats sending them off to a list of categories.
+    const top = r.confident || r.bestGuess ? r.candidates[0] : undefined;
     const f = r.fields ?? {};
     const intake: IntakeState = {
       text,
@@ -463,11 +466,12 @@ export function AIAssistantView() {
       aiFields: f.aiFields ?? null,
     };
     const lead = top
-      ? `Got it - this looks like **${top.subcategory ?? top.category}**${f.studioCode ? ` at ${STUDIO_MAP[f.studioCode]?.name ?? f.studioCode}` : ""}. ` +
+      ? `${r.confident ? "Got it - this looks like" : "My best guess is"} **${top.subcategory ?? top.category}**${f.studioCode ? ` at ${STUDIO_MAP[f.studioCode]?.name ?? f.studioCode}` : ""}. ` +
         (() => {
           const miss = missingRequired(intake);
-          if (!miss.length) return "Check it and create the ticket.";
-          return `I just need ${miss.length === 1 ? "one more thing" : `${miss.length} more things`}.`;
+          const unsure = r.confident ? "" : "If that's not right, tap Edit to change it. ";
+          if (!miss.length) return `${unsure}Check it and create the ticket.`;
+          return `${unsure}I just need ${miss.length === 1 ? "one more thing" : `${miss.length} more things`}.`;
         })()
       : r.question
         ? r.question
@@ -497,7 +501,7 @@ export function AIAssistantView() {
       ? alone
       : await api<ClassifyResponse>("/api/intake/classify", { method: "POST", json: { text: `${state.text}\n${text}`, allowAi: false } });
     const f = r.fields ?? {};
-    const top = r.confident ? r.candidates[0] : undefined;
+    const top = r.confident || r.bestGuess ? r.candidates[0] : undefined;
     // A correction replaces what's there; plain extra detail only fills gaps.
     const pick = <T,>(cur: T | null | undefined, found: T | undefined): T | null => (correcting ? found ?? cur : cur ?? found) ?? null;
     const said = correcting || /\bp[0-3]\b/i.test(text) ? PRIORITY_WORDS.find(([re]) => re.test(text))?.[1] : undefined;
@@ -1541,7 +1545,7 @@ async function createAgentDraft(messageId: string, draft: AgentTicketDraft) {
     // The structured answers travel with the ticket however it was approved (button or typing "yes").
     const { extras: x, ...body } = draft;
     const intake = x
-      ? { details: x.details, when: x.when, reporter: x.reporter, kbArticle: x.kbArticle, member: x.member, related: x.related.map((r) => r.ticketId) }
+      ? { details: x.details, when: x.when, reporter: x.reporter, kbArticle: x.kbArticle, member: x.member, area: x.area, classFormat: x.classFormat, trainer: x.trainer, session: x.session, related: x.related.map((r) => r.ticketId) }
       : undefined;
     const t = await ticketsApi.create({
       ...body,

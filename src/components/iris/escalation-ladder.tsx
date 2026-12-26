@@ -92,14 +92,13 @@ export function EscalationLadder({
 
   return (
     <div className="iris-card">
-      <div className="px-3 py-2 border-b border-border flex items-center gap-1.5">
-        <ShieldAlert className="w-3 h-3 text-muted-foreground" />
-        <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Escalation Ladder</div>
-        <span className={cn("ml-auto text-[11px] font-bold tabular-nums px-1.5 py-px rounded", cur > 0 ? "bg-rose-500/10 text-rose-600" : "bg-emerald-500/10 text-emerald-600")}>
+      <div className="px-4 sm:px-5 pt-4 sm:pt-5 flex items-center gap-2">
+        <h2 className="text-[14px] font-semibold flex items-center gap-2"><ShieldAlert className="w-4 h-4 text-primary" />Escalation</h2>
+        <span className={cn("ml-auto text-[12px] font-semibold tabular-nums px-2 py-0.5 rounded-full", cur > 0 ? "bg-rose-500/10 text-rose-600" : "bg-emerald-500/10 text-emerald-600")}>
           L{cur}
         </span>
       </div>
-      <div className="p-3 space-y-2">
+      <div className="px-4 sm:px-5 pb-4 sm:pb-5 pt-3 space-y-3">
         {/* Rungs */}
         <div className="space-y-1">
           {(data?.ladder ?? [
@@ -115,7 +114,7 @@ export function EscalationLadder({
               <div
                 key={rung.level}
                 className={cn(
-                  "flex items-center gap-2 rounded-md border px-2 py-1.5 text-[11px]",
+                  "flex items-center gap-2 rounded-lg border px-2.5 py-2 text-[12px]",
                   active ? "border-rose-500/50 bg-rose-500/5" : passed ? "border-border bg-muted/30 opacity-60" : "border-border bg-card",
                 )}
               >
@@ -135,7 +134,7 @@ export function EscalationLadder({
 
         {/* Next automatic escalation */}
         {cd && breached && (
-          <div className={cn("flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[11px]", cd.overdue ? "bg-rose-500/10 text-rose-600" : "bg-amber-500/10 text-amber-700 dark:text-amber-400")}>
+          <div className={cn("flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[12px]", cd.overdue ? "bg-rose-500/10 text-rose-600" : "bg-amber-500/10 text-amber-700 dark:text-amber-400")}>
             <Timer className="w-3 h-3 shrink-0" />
             <span>
               Auto-escalation to <b>L{cur + 1}</b> {cd.text}
@@ -143,7 +142,7 @@ export function EscalationLadder({
           </div>
         )}
         {!breached && !ticketClosed && cur < maxLevel && (
-          <div className="text-[10px] text-muted-foreground">
+          <div className="text-[11.5px] text-muted-foreground">
             Escalates automatically {data?.afterBreachHours ?? 6}h after a breached SLA target, then at least {data?.afterBreachHours ?? 6}h between each level.
           </div>
         )}
@@ -151,10 +150,10 @@ export function EscalationLadder({
         {/* Manual controls */}
         {canManage && !readOnly && !ticketClosed && (
           <div className="flex gap-1.5">
-            <Button size="sm" variant="outline" className="h-7 flex-1 text-[11px]" disabled={busy || cur >= maxLevel} onClick={() => setMove(move === "up" ? null : "up")}>
+            <Button size="sm" variant="outline" className="h-8 flex-1 text-[12px]" disabled={busy || cur >= maxLevel} onClick={() => setMove(move === "up" ? null : "up")}>
               <ArrowUpCircle className="w-3 h-3 mr-1" /> Escalate
             </Button>
-            <Button size="sm" variant="outline" className="h-7 flex-1 text-[11px]" disabled={busy || cur <= 0} onClick={() => setMove(move === "down" ? null : "down")}>
+            <Button size="sm" variant="outline" className="h-8 flex-1 text-[12px]" disabled={busy || cur <= 0} onClick={() => setMove(move === "down" ? null : "down")}>
               <ArrowDownCircle className="w-3 h-3 mr-1" /> De-escalate
             </Button>
           </div>
@@ -165,14 +164,14 @@ export function EscalationLadder({
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               placeholder={move === "up" ? "Why is this being escalated?" : "Why is this being de-escalated?"}
-              className="text-[11px] min-h-[48px]"
+              className="text-[12px] min-h-[48px]"
               autoFocus
             />
             <div className="flex gap-1.5">
-              <Button size="sm" className="h-7 text-[11px]" disabled={busy || reason.trim().length < 5} onClick={apply}>
+              <Button size="sm" className="h-8 text-[12px]" disabled={busy || reason.trim().length < 5} onClick={apply}>
                 Confirm {move === "up" ? `L${cur + 1}` : `L${cur - 1}`}
               </Button>
-              <Button size="sm" variant="ghost" className="h-7 text-[11px]" onClick={() => { setMove(null); setReason(""); }}>
+              <Button size="sm" variant="ghost" className="h-8 text-[12px]" onClick={() => { setMove(null); setReason(""); }}>
                 Cancel
               </Button>
             </div>
@@ -184,7 +183,7 @@ export function EscalationLadder({
           <div>
             <button
               type="button"
-              className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground"
+              className="flex items-center gap-1 text-[11.5px] font-medium text-muted-foreground hover:text-foreground"
               onClick={() => setShowHistory((v) => !v)}
             >
               {showHistory ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
@@ -193,7 +192,7 @@ export function EscalationLadder({
             {showHistory && (
               <div className="mt-1.5 space-y-1.5 max-h-[160px] overflow-y-auto">
                 {data!.history.map((h, i) => (
-                  <div key={i} className="rounded-md border border-border bg-muted/20 p-2 text-[10px]">
+                  <div key={i} className="rounded-md border border-border bg-muted/20 p-2 text-[11.5px]">
                     <div className="flex items-center gap-1.5">
                       <span className="font-bold tabular-nums">L{h.level}</span>
                       <span className={cn("px-1 py-px rounded font-medium", h.automatic ? "bg-violet-500/10 text-violet-600" : "bg-sky-500/10 text-sky-600")}>

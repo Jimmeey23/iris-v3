@@ -74,17 +74,18 @@ export function TicketAiCard({
 
   const s = ai.suggestion;
   return (
-    <div className="iris-card p-4 border-violet-500/25 bg-violet-500/[0.03]">
+    <div className="iris-card p-4 sm:p-5 border-violet-500/25 bg-violet-500/[0.03]">
       <div className="flex items-center justify-between gap-2 mb-2">
         <div className="flex items-center gap-2">
           <Sparkles className="w-4 h-4 text-violet-500" />
-          <div className="text-[13px] font-semibold">AI summary</div>
-          <span className="text-[9.5px] font-semibold uppercase tracking-wider rounded px-1.5 py-0.5 bg-violet-500/10 text-violet-600 dark:text-violet-300">AI · check before acting</span>
+          <h2 className="text-[14px] font-semibold">AI summary</h2>
+          <span className="text-[11.5px] text-muted-foreground">Check before acting</span>
         </div>
         {!readOnly && (
           <button
             type="button"
             title="Re-run the AI summary"
+            aria-label="Re-run the AI summary"
             onClick={() => act("refresh")}
             disabled={busy !== null}
             className="text-muted-foreground hover:text-foreground disabled:opacity-50"
@@ -128,42 +129,31 @@ export function TicketAiCard({
         </div>
       )}
 
-      <p className="text-[12.5px] leading-relaxed text-foreground/90">{ai.summary}</p>
+      <p className="text-[13.5px] leading-relaxed text-foreground/90">{ai.summary}</p>
 
       {(ai.request || ai.decisionNeeded) && (
         <dl className="mt-3 grid gap-2 sm:grid-cols-2">
           {ai.request && (
             <div className="rounded-lg border border-border/70 bg-background/60 px-3 py-2">
-              <dt className="text-[10.5px] text-muted-foreground">What's being asked</dt>
-              <dd className="text-[12px] leading-snug">{ai.request}</dd>
+              <dt className="text-[11.5px] text-muted-foreground">What's being asked</dt>
+              <dd className="mt-0.5 text-[13px] leading-snug">{ai.request}</dd>
             </div>
           )}
           {ai.decisionNeeded && (
             <div className="rounded-lg border border-border/70 bg-background/60 px-3 py-2">
-              <dt className="text-[10.5px] text-muted-foreground">Decision needed</dt>
-              <dd className="text-[12px] leading-snug">{ai.decisionNeeded}</dd>
+              <dt className="text-[11.5px] text-muted-foreground">Decision needed</dt>
+              <dd className="mt-0.5 text-[13px] leading-snug">{ai.decisionNeeded}</dd>
             </div>
           )}
-        </dl>
-      )}
-
-      {ai.facts.length > 0 && (
-        <dl className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-x-4 rounded-lg border border-border/70 bg-muted/20 px-3 py-1 text-[12px]">
-          {ai.facts.map((f, i) => (
-            <div key={i} className={cn("py-1.5 border-b border-border/50 last:border-b-0 min-w-0", f.value.length > 60 && "sm:col-span-2")}>
-              <dt className="text-[10.5px] text-muted-foreground">{f.label}</dt>
-              <dd className="leading-snug break-words">{f.value}</dd>
-            </div>
-          ))}
         </dl>
       )}
 
       {ai.unknowns.length > 0 && (
         <div className="mt-3">
-          <div className="text-[10px] font-semibold uppercase tracking-[.12em] text-muted-foreground mb-1.5">Still unknown</div>
+          <div className="text-[12px] font-semibold text-muted-foreground mb-1.5">Still to find out</div>
           <div className="flex flex-wrap gap-1.5">
             {ai.unknowns.map((u) => (
-              <span key={u} className="text-[11px] rounded-full border border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300 px-2 py-0.5">
+              <span key={u} className="text-[12px] rounded-full border border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300 px-2 py-0.5">
                 {u}
               </span>
             ))}
@@ -172,7 +162,7 @@ export function TicketAiCard({
       )}
 
       {(ai.originalTitle || s?.status === "accepted") && (
-        <p className="mt-3 text-[10.5px] text-muted-foreground">
+        <p className="mt-3 text-[11.5px] text-muted-foreground">
           {ai.originalTitle && <>Title rewritten by AI; original: “{ai.originalTitle}”. </>}
           {s?.status === "accepted" && <>Category moved on AI suggestion.</>}
         </p>

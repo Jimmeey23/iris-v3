@@ -29,11 +29,11 @@ const S = (pack: string[], ...extra: string[]) => {
 // ── Packs ─────────────────────────────────────────────────────────────────────
 const FAULT = [
   // Only what's needed to act is required; follow-up admin detail is optional.
-  "studio", "area", "when", "sinceWhen", "usable", "memberImpact", "?membersComplained", "complaintWho", "complaintWhat",
+  "studio", "area", "when", "sinceWhen", "usable", "?reportedBy", "raisedByName", "memberImpact", "affectedMembers", "?membersComplained", "complaintWho", "complaintWhat",
   "?membersInformed", "?frontDeskSteps", "?vendorContacted", "vendorName", "?expectedResolution", "?workaround", "?photoTaken",
 ];
 const AMENITY = [
-  "studio", "area", "when", "sinceWhen", "memberImpact", "membersComplained", "complaintWho", "complaintWhat",
+  "studio", "area", "when", "sinceWhen", "?reportedBy", "raisedByName", "memberImpact", "affectedMembers", "membersComplained", "complaintWho", "complaintWhat",
   "frontDeskSteps", "expectedResolution", "?photoTaken",
 ];
 const SUPPLY = [

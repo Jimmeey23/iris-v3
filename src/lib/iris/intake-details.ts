@@ -40,6 +40,14 @@ export function detailsFromText(text: string): Record<string, string> {
   else if (/\b(frustrat(ed|ing|ion)|annoyed|upset|irritated|fed up)\b/.test(t)) out.sentiment = "Frustrated";
   else if (/\b(disappoint(ed|ing|ment)|unhappy|sad|not happy)\b/.test(t)) out.sentiment = "Disappointed";
   if (/\b(injur(y|ed|ies)|bleeding|fell (down|off|over|on)|faint(ed|ing)|collapsed|ambulance|(got|was|is|were) hurt|hurt (her|his|their|my))\b/.test(t.replace(/\b(no|not|nobody|without|wasn'?t|never)( one)?( (was|got|is|any))? (injur\w*|hurt)/g, " "))) out.injury = /ambulance|hospital|collapsed|fainted/.test(t) ? "Needs medical attention" : "Minor (first aid)";
+  // "raised by instructor", "member reported…": who it came from, so the card can ask their name.
+  const from = /\b(?:raised?|reported|flagged|noticed|told|informed)\b(?: \w+){0,2} by (?:the |an? |our )?(member|client|instructor|trainer|housekeep\w*|front desk|vendor)\b|\b(member|client|instructor|trainer)s? (?:has |have )?(?:raised|reported|complained|flagged|told|said|noticed|informed|mentioned)\b/.exec(t);
+  const who = from?.[1] ?? from?.[2];
+  if (who) {
+    const role = /member|client/.test(who) ? "Member" : /instructor|trainer/.test(who) ? "Trainer" : /housekeep/.test(who) ? "Housekeeping" : who === "vendor" ? "Vendor" : "Front desk";
+    out.reportedBy = role;
+    if (role === "Member" || role === "Front desk") out.observedBy = role;
+  }
   if (/\b(out of order|not working|broken|dead|won'?t turn on)\b/.test(t)) out.usable = "Out of use";
   return out;
 }
@@ -123,6 +131,10 @@ export type DraftExtras = {
   related: Array<{ id: string; ticketId: string; title: string; status: string }>;
   member?: MemberSnapshot;
   when?: string | null;
+  area?: string | null;
+  classFormat?: string | null;
+  trainer?: { name: string } | null;
+  session?: { name: string; subtitle?: string } | null;
   details: Record<string, string>;
 };
 
@@ -266,7 +278,7 @@ export function buildRichDraft(s: IntakeState, user: CurrentUser): { draft: Agen
         when && `When: ${when}`,
         studio && `Studio: ${studio.name}${s.area ? ` · ${s.area}` : ""}`,
         s.session && `Class: ${s.session.name}${s.session.subtitle ? ` · ${s.session.subtitle}` : ""}${sessionId ? ` (${sessionId})` : ""}`,
-        s.trainer && `Trainer: ${s.trainer.name}`,
+        (s.trainer?.name ?? s.trainerNameHint) && `Trainer: ${s.trainer?.name ?? s.trainerNameHint}`,
         s.classFormat && !s.session && `Format: ${s.classFormat}`,
       ].filter(Boolean) as string[],
     ),
@@ -287,6 +299,10 @@ export function buildRichDraft(s: IntakeState, user: CurrentUser): { draft: Agen
     related,
     member: snap ?? undefined,
     when: when || null,
+    area: s.area ?? null,
+    classFormat: s.session ? null : s.classFormat ?? null,
+    trainer: s.trainer ? { name: s.trainer.name } : s.trainerNameHint ? { name: s.trainerNameHint } : null,
+    session: s.session ? { name: s.session.name, subtitle: s.session.subtitle } : null,
     details: d,
   };
 

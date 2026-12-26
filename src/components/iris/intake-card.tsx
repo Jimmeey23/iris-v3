@@ -14,6 +14,7 @@ import type { MomenceEntity } from "@/components/iris/momence-search-field";
 import { api } from "@/lib/iris/live-data";
 import { slaPreview } from "@/lib/iris/sla-display";
 import { istDate } from "@/lib/iris/when";
+import { isInfoOnlySubcategory } from "@/lib/iris/info-only";
 import { realMomenceId } from "@/lib/iris/momence-id";
 import {
   buildRichDraft, memberLines, toMemberSnapshot, WHEN_CHIPS,
@@ -371,17 +372,23 @@ export function IntakeCard({
   );
   const gaps = fieldsFor(state).filter((f) => known.includes(f.key) || fresh.includes(f.key));
 
+  const people = fieldsFor(state).filter((f) => !f.required && ["member", "trainer", "reportedBy"].includes(f.key) && !gaps.some((g) => g.key === f.key));
+
   const draft = state.category ? buildRichDraft(state, useAppStore.getState().currentUser) : null;
+  // The server files these closed, with no deadline, so the card must not promise one.
+  const infoOnly = isInfoOnlySubcategory(state.subcategory, state.category, `${state.title ?? ""} ${draft?.draft.description ?? state.text}`, state.priority);
   const facts: Array<[string, string | null | undefined]> = [
     ["Type", state.subcategory ?? state.category],
     ["Where", [state.studioCode && STUDIO_MAP[state.studioCode]?.name.split(",")[0], state.area].filter(Boolean).join(", ")],
     ["Member", state.member?.name ?? state.clientNameHint],
     ["Trainer", state.trainer?.name ?? state.trainerNameHint],
     ["Class", state.session?.name],
+    ["Raised by", state.details?.raisedByName !== UNKNOWN ? state.details?.raisedByName || state.details?.reportedBy : state.details?.reportedBy],
     ["When", state.when],
-    ["Priority", PRIORITY_CONFIG[state.priority].label],
+    ...(infoOnly
+      ? ([["Handling", "For information only"]] as Array<[string, string]>)
+      : ([["Priority", PRIORITY_CONFIG[state.priority].label], ["Fix due", draft?.extras.expectedClosure]] as Array<[string, string | undefined]>)),
     ["Goes to", draft?.extras.owner?.name ?? (state.department ? DEPT_MAP[state.department]?.name : null)],
-    ["Fix due", draft?.extras.expectedClosure],
   ];
 
   const finished = created ?? state.joined;
@@ -442,6 +449,16 @@ export function IntakeCard({
         {state.category && !editing && gaps.length > 0 && (
           <Section title={missing.length ? `Just ${missing.length === 1 ? "one thing" : `${missing.length} things`} left` : "All answered"}>
             {gaps.map((f) =>
+              isSpecial(f.key) ? <React.Fragment key={f.key}>{rows[f.key]}</React.Fragment>
+                : <DetailRow key={f.key} field={f} value={state.details?.[f.key] ?? ""} onChange={(v) => setDetail(f.key, v)} />,
+            )}
+          </Section>
+        )}
+
+        {/* Names are what the person fixing it misses most, so they are offered without a tap on Edit. */}
+        {state.category && !editing && people.length > 0 && (
+          <Section title="Add if you know">
+            {people.map((f) =>
               isSpecial(f.key) ? <React.Fragment key={f.key}>{rows[f.key]}</React.Fragment>
                 : <DetailRow key={f.key} field={f} value={state.details?.[f.key] ?? ""} onChange={(v) => setDetail(f.key, v)} />,
             )}
