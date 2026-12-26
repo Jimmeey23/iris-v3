@@ -291,8 +291,9 @@ export const ticketsApi = {
   /** Admin-only: instant in-app nudge to the ticket's owners (or chosen employees). */
   nudge: async (id: string, body: { employeeIds?: string[]; message?: string } = {}) =>
     api<{ sent: string[]; skipped: string[]; whatsapp?: string[]; whatsappSkipped?: { name: string; reason: string }[] }>(`/api/tickets/${encodeURIComponent(id)}/nudge`, { method: "POST", json: body }),
-  comment: async (id: string, content: string, isInternal = true) => {
-    const { comment } = await api(`/api/tickets/${encodeURIComponent(id)}/comments`, { method: "POST", json: { content, isInternal } });
+  /** keepNextStep: the caller saves the next step itself, so the server doesn't work out a new one. */
+  comment: async (id: string, content: string, isInternal = true, keepNextStep = false) => {
+    const { comment } = await api(`/api/tickets/${encodeURIComponent(id)}/comments`, { method: "POST", json: { content, isInternal, ...(keepNextStep && { keepNextStep }) } });
     const t = ALL_TICKETS.find((x) => x.id === id);
     if (t) t.comments = [...t.comments, comment];
     useAppStore.getState().bumpData();

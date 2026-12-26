@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { buildTimeline } from "../../src/lib/iris/timeline";
 import type { Ticket } from "../../src/lib/iris/sample-tickets";
 import { parseFollowUp, validFollowUp } from "../../src/lib/iris/follow-up";
 import { cleanNextStep, nextStepFor } from "../../src/lib/iris/next-step";
@@ -171,4 +172,21 @@ describe("plain-language search", () => {
     expect(matchesSearch(["Shower cold"], "bike shower")).toBe(false);
     expect(inRange("2026-12-15T20:00:00Z", "2026-12-16", null)).toBe(true);
   });
+});
+
+it("timeline merges notes and changes, newest first, without saying a comment twice", () => {
+  const rows = buildTimeline({
+    comments: [
+      { id: "c1", author: "Asha", content: "[follow up] Called the vendor", isInternal: true, timestamp: "2026-12-20T10:00:00Z" },
+      { id: "c2", author: "Asha", content: "Part ordered", isInternal: true, timestamp: "2026-12-22T10:00:00Z" },
+    ],
+    activities: [
+      { type: "created", description: "Ticket created", timestamp: "2026-12-19T10:00:00Z" },
+      { type: "comment", description: "Comment added", timestamp: "2026-12-22T10:00:00Z" },
+      { type: "status_changed", description: "Status changed", timestamp: "2026-12-21T10:00:00Z" },
+    ],
+  } as unknown as Parameters<typeof buildTimeline>[0]);
+  expect(rows.map((r) => r.text)).toEqual(["Part ordered", "Status changed", "Called the vendor", "Ticket created"]);
+  // The marker stays available so an admin edit writes it back.
+  expect(rows[2]).toMatchObject({ label: "Follow up", prefix: "[follow up] " });
 });
