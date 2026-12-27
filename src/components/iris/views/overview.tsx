@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { useAppStore } from "@/lib/iris/store";
+import { isAtRisk, isDone, isOpen, isPastSla } from "@/lib/iris/ticket-rules";
 import { ALL_TICKETS, isOwner, getAssignee, getStudio, getDepartment } from "@/lib/iris/sample-tickets";
 import { EMPLOYEES, DEPARTMENTS, STUDIOS } from "@/lib/iris/types";
 import { PriorityBadge, StatusBadge, SLABadge } from "../badges";
@@ -14,14 +15,13 @@ import { AnomalyFeed } from "../anomaly-feed";
 import { MetricDrilldown, METRICS, dailySeries, weekTrend, type MetricId } from "../metric-drilldown";
 import { IssueHotspots } from "../issue-hotspots";
 
-const DONE = new Set(["resolved", "closed"]);
 // Info-only tickets (hosted class / trainer feedback) have no SLA or resolution.
 const isInfo = (t: { tags?: string[] }) => (t.tags ?? []).includes("info-only");
 import { cn } from "@/lib/utils";
 import {
   Ticket as TicketIcon, AlertTriangle, Clock, CheckCircle2, TrendingUp,
   Activity, Building2, Sparkles, ArrowRight, Brain, Timer, Target, Flame, ChevronRight,
-  Layers, Gauge, Users, Star, Zap, Shield, Cpu, Radio,
+  Layers, Gauge, Users, Star, Zap, Shield, Cpu, Radio, SquarePen,
 } from "lucide-react";
 import {
   AreaChart, Area, BarChart, Bar, PieChart, Pie, Cell,
@@ -37,7 +37,8 @@ export function OverviewView() {
   // Every number on this page comes from the live ticket list (ALL_TICKETS is hydrated in place).
   const live = React.useMemo(() => {
     void dataVersion;
-    const list = [...ALL_TICKETS];
+    // Imported history is left out here, as in Analytics; the "All time" range includes it.
+    const list = ALL_TICKETS.filter((t) => !t.legacy);
     const metric = (id: MetricId) => {
       const def = METRICS[id];
       const matching = list.filter((t) => def.match(t, currentUser.id));
@@ -73,7 +74,7 @@ export function OverviewView() {
       sla, slaSample: resolved30.length, avgFirstResponseH, avgResolveH, trend,
       resolved7: trend.slice(7).reduce((n, d) => n + d.resolved, 0),
       created7: trend.slice(7).reduce((n, d) => n + d.created, 0),
-      unassignedOpen: list.filter((t) => !DONE.has(t.status) && !t.assigneeId).length,
+      unassignedOpen: list.filter((t) => isOpen(t) && !t.assigneeId).length,
     };
   }, [currentUser.id, dataVersion]);
 
@@ -84,7 +85,7 @@ export function OverviewView() {
     const list = [...ALL_TICKETS];
     const ms = (d?: string | Date | null) => (d ? new Date(d).getTime() : NaN);
     const since30 = Date.now() - 30 * 86400_000;
-    const active30 = list.some((t) => ms(t.createdAt) >= since30 || ms(t.resolvedAt) >= since30) || list.some((t) => !DONE.has(t.status));
+    const active30 = list.some((t) => ms(t.createdAt) >= since30 || ms(t.resolvedAt) >= since30) || list.some((t) => isOpen(t));
     const resolved = list.filter((t) => !isInfo(t) && t.resolvedAt);
     const withTarget = resolved.filter((t) => t.slaResolutionTarget);
     const within = withTarget.filter((t) => ms(t.resolvedAt) <= ms(t.slaResolutionTarget)).length;
@@ -128,7 +129,7 @@ export function OverviewView() {
   const priorityData = React.useMemo(() => {
     void dataVersion;
     const counts: Record<string, number> = { P0: 0, P1: 0, P2: 0, P3: 0 };
-    ALL_TICKETS.filter((t) => !DONE.has(t.status)).forEach((t) => (counts[t.priority] = (counts[t.priority] || 0) + 1));
+    ALL_TICKETS.filter((t) => isOpen(t)).forEach((t) => (counts[t.priority] = (counts[t.priority] || 0) + 1));
     return [
       { name: "P0", value: counts.P0, color: "#f43f5e" },
       { name: "P1", value: counts.P1, color: "#ff9500" },
@@ -142,20 +143,20 @@ export function OverviewView() {
     return STUDIOS.map((s) => ({
       name: s.name.split(" ")[0], studio: s.name,
       tickets: ALL_TICKETS.filter((t) => t.studioCode === s.code).length,
-      resolved: ALL_TICKETS.filter((t) => t.studioCode === s.code && DONE.has(t.status) && !isInfo(t)).length,
+      resolved: ALL_TICKETS.filter((t) => t.studioCode === s.code && isDone(t) && !isInfo(t)).length,
     }));
   }, [dataVersion]);
 
   const deptData = React.useMemo(() => {
     void dataVersion;
-    return DEPARTMENTS.map((d) => ({ name: d.code, dept: d.name, workload: ALL_TICKETS.filter((t) => t.departmentCode === d.code && !DONE.has(t.status)).length }))
+    return DEPARTMENTS.map((d) => ({ name: d.code, dept: d.name, workload: ALL_TICKETS.filter((t) => t.departmentCode === d.code && isOpen(t)).length }))
       .sort((a, b) => b.workload - a.workload).slice(0, 6);
   }, [dataVersion]);
 
   const slaCompliance = (allTime ? hist.sla : live.sla) ?? 0;
 
   const recentTickets = React.useMemo(() => { void dataVersion; return [...ALL_TICKETS].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).slice(0, 6); }, [dataVersion]);
-  const criticalTickets = React.useMemo(() => { void dataVersion; return ALL_TICKETS.filter((t) => !DONE.has(t.status) && (t.priority === "P0" || t.slaStatus === "breached")).slice(0, 6); }, [dataVersion]);
+  const criticalTickets = React.useMemo(() => { void dataVersion; return ALL_TICKETS.filter((t) => isOpen(t) && (t.priority === "P0" || isPastSla(t))).slice(0, 6); }, [dataVersion]);
 
   const firstName = currentUser.name.split(" ")[0];
   const hour = new Date().getHours();
@@ -171,7 +172,7 @@ export function OverviewView() {
 
   const marqueeItems = React.useMemo(() => {
     void dataVersion;
-    const open = ALL_TICKETS.filter((t) => !DONE.has(t.status));
+    const open = ALL_TICKETS.filter((t) => isOpen(t));
     const busiest = STUDIOS.map((s) => ({ s, n: open.filter((t) => t.studioCode === s.code).length })).sort((a, b) => b.n - a.n)[0];
     const catCount = new Map<string, number>();
     for (const t of open) { const k = t.subcategory || t.category; if (k) catCount.set(k, (catCount.get(k) ?? 0) + 1); }
@@ -197,7 +198,7 @@ export function OverviewView() {
   const now = useSharedClock();
   const pulse = React.useMemo(() => {
     void dataVersion;
-    const open = ALL_TICKETS.filter((t) => !DONE.has(t.status));
+    const open = ALL_TICKETS.filter((t) => isOpen(t));
     const dueNext = open
       .filter((t) => t.slaResolutionTarget && +new Date(t.slaResolutionTarget) > now && +new Date(t.slaResolutionTarget) - now < 86_400_000)
       .sort((a, b) => +new Date(a.slaResolutionTarget!) - +new Date(b.slaResolutionTarget!))
@@ -206,13 +207,14 @@ export function OverviewView() {
     const today = live.trend[live.trend.length - 1];
     return {
       dueNext,
-      atRisk: open.filter((t) => t.slaStatus === "at_risk").length,
+      atRisk: open.filter((t) => isAtRisk(t)).length,
       oldestH: oldest === null || !now ? null : (now - oldest) / 3_600_000,
       net: today ? today.created - today.resolved : 0,
     };
   }, [dataVersion, now, live.trend]);
 
   const nav = [
+    { icon: SquarePen, label: "Report an issue", view: "report" as const },
     { icon: Sparkles, label: "Ask IRIS", view: "ai_assistant" as const },
     { icon: TicketIcon, label: "Open tickets", view: "all_tickets" as const },
     { icon: BarChart3, label: "Analytics", view: "analytics" as const },
@@ -588,7 +590,7 @@ export function OverviewView() {
                   className="w-full text-left p-2.5 rounded-lg border border-border hover:border-primary/30 transition-colors">
                   <div className="flex items-center gap-2 mb-1.5">
                     <PriorityBadge priority={t.priority} />
-                    <SLABadge status={t.slaStatus} targetDate={t.slaResolutionTarget} />
+                    <SLABadge ticket={t} />
                     <span className="text-[10px] font-mono text-muted-foreground ml-auto">{t.ticketId}</span>
                   </div>
                   <div className="text-[12px] font-medium leading-snug line-clamp-2">{t.title}</div>

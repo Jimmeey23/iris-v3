@@ -6,6 +6,7 @@
  */
 import type { Ticket } from "./sample-tickets";
 import type { CurrentUser } from "./store";
+import { isOpen } from "./ticket-rules";
 import type { TodayGroup, TodayItem } from "./today";
 import { istDate } from "./when";
 
@@ -33,9 +34,7 @@ export type ChatContext = {
 
 type Rand = () => number;
 const DAY = 86_400_000;
-const isOpen = (t: Pick<Ticket, "status">) => t.status !== "resolved" && t.status !== "closed";
 const real = (t: Ticket) => !t.legacy && !t.tags?.includes("info-only") && !t.title.startsWith("[Recurrence check");
-const isLate = (t: Ticket, now: Date) => t.slaStatus !== "paused" && (t.slaStatus === "breached" || Boolean(t.slaResolutionTarget && +new Date(t.slaResolutionTarget) < +now));
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 const hourIst = (now: Date) => Number(new Intl.DateTimeFormat("en-GB", { hour: "2-digit", hourCycle: "h23", timeZone: "Asia/Kolkata" }).format(now));
 

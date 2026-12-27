@@ -1,6 +1,7 @@
 /** Shortcuts typed as "/" in the assistant, and the two notes it writes from ticket data without AI. Pure. */
 import type { Ticket } from "./sample-tickets";
 import { storedNextStep } from "./next-step";
+import { isDone, isPastSla } from "./ticket-rules";
 import type { TodayGroup, TodayItem } from "./today";
 import { istDate } from "./when";
 
@@ -52,7 +53,6 @@ export function planMyDay(lists: Record<TodayGroup, TodayItem[]>): string {
 }
 
 const HOURS_BACK = 12;
-const done = (t: Ticket) => t.status === "resolved" || t.status === "closed";
 
 /** Shift handover for one studio (or all). `aboutTrainer` tickets never go in: the note gets passed around. */
 export function handoverNote(tickets: readonly Ticket[], o: { studio: string | null; studioName: string; aboutTrainer: (t: Ticket) => boolean; ownerName: (id: string) => string | null; now?: Date }): string {
@@ -60,17 +60,17 @@ export function handoverNote(tickets: readonly Ticket[], o: { studio: string | n
   const since = +now - HOURS_BACK * 3_600_000;
   const tomorrow = istDate(new Date(+now + 86_400_000));
   const list = tickets.filter((t) => !t.legacy && !t.tags?.includes("info-only") && !t.title.startsWith("[Recurrence check") && (!o.studio || t.studioCode === o.studio) && !o.aboutTrainer(t));
-  const late = (t: Ticket) => t.slaStatus !== "paused" && Boolean(t.slaResolutionTarget) && +new Date(t.slaResolutionTarget!) < +now;
-  const row = (t: Ticket) => `• **${t.ticketId}** ${t.title} · ${(t.assigneeId && o.ownerName(t.assigneeId)) || "no owner yet"}${!done(t) && late(t) ? " · overdue" : ""}`;
+  const late = (t: Ticket) => isPastSla(t, +now);
+  const row = (t: Ticket) => `• **${t.ticketId}** ${t.title} · ${(t.assigneeId && o.ownerName(t.assigneeId)) || "no owner yet"}${!isDone(t) && late(t) ? " · overdue" : ""}`;
   const section = (title: string, xs: Ticket[], extra?: (t: Ticket) => string) =>
     xs.length ? [`\n**${title} (${xs.length})**`, ...xs.slice(0, 8).map((t) => row(t) + (extra?.(t) ?? "")), ...(xs.length > 8 ? [`…and ${xs.length - 8} more`] : [])] : [];
 
-  const open = list.filter((t) => !done(t));
+  const open = list.filter((t) => !isDone(t));
   const urgent = open.filter((t) => t.priority === "P0" || t.priority === "P1" || late(t)).sort((a, b) => a.priority.localeCompare(b.priority));
   const rest = open.filter((t) => !urgent.includes(t));
   const fresh = rest.filter((t) => +new Date(t.createdAt) >= since);
   const due = rest.filter((t) => { const d = storedNextStep(t.collectedInfo)?.followUpAt; return d && d <= tomorrow && !fresh.includes(t); });
-  const closed = list.filter((t) => done(t) && t.resolvedAt && +new Date(t.resolvedAt) >= since);
+  const closed = list.filter((t) => isDone(t) && t.resolvedAt && +new Date(t.resolvedAt) >= since);
   const when = now.toLocaleString("en-IN", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
   const body = [
     ...section("Urgent or overdue", urgent),

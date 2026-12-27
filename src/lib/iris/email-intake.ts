@@ -100,6 +100,34 @@ export function htmlToText(html: string): string {
     .trim();
 }
 
+/** Message ids this email replies to, nearest first (In-Reply-To, then References from the end). */
+export function replyReferences(headers: Record<string, string | string[] | undefined> | null | undefined): string[] {
+  const h = Object.fromEntries(Object.entries(headers ?? {}).map(([k, v]) => [k.toLowerCase(), Array.isArray(v) ? v.join(" ") : v ?? ""]));
+  const ids = (v: string | undefined) => (v ?? "").match(/<[^<>\s]{3,300}>/g) ?? [];
+  return [...new Set([...ids(h["in-reply-to"]), ...ids(h["references"]).reverse()])].slice(0, 30);
+}
+
+/** Ticket number in a reply to an IRIS notice ("Re: [P57-01234] New Ticket: ..."). Replies only. */
+export function ticketNumberInReply(subject: string | null): string | null {
+  if (!subject || !/^\s*(re|aw|antw)\s*:/i.test(subject)) return null;
+  return subject.match(/\bP57-[A-Z0-9-]{1,20}\b/i)?.[0].toUpperCase() ?? null;
+}
+
+/** What the person wrote in a reply, without the earlier messages quoted under it. */
+export function newReplyText(text: string): string {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const cut = lines.findIndex(
+    (l, i) =>
+      /^\s*-{2,}\s*(original|forwarded) message\s*-{2,}/i.test(l) ||
+      /^\s*On .{5,200} wrote:\s*$/.test(l) ||
+      // Gmail wraps a long "On <date>, <name>" line before "wrote:".
+      (/^\s*On .{5,200}$/.test(l) && /wrote:\s*$/.test(lines[i + 1] ?? "")) ||
+      (/^\s*From:\s.+/i.test(l) && lines.slice(i + 1, i + 5).some((x) => /^\s*(sent|date|to|subject):/i.test(x))),
+  );
+  const own = (cut >= 0 ? lines.slice(0, cut) : lines).filter((l) => !/^\s*>/.test(l)).join("\n").trim();
+  return own || text.trim();
+}
+
 /** Safe file name for storage paths and download links. */
 export function safeFileName(name: string): string {
   const cleaned = name.replace(/[/\\?%*:|"<>\x00-\x1f]/g, "_").replace(/\s+/g, " ").trim();

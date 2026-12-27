@@ -4,6 +4,7 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 import { Priority, PRIORITY_CONFIG, TicketStatus, STATUS_CONFIG, SLAStatus, SLA_STATUS_CONFIG, STUDIO_MAP, DEPT_MAP } from "@/lib/iris/types";
 import { formatTimeRemaining } from "@/lib/iris/utils";
+import { slaView, type RuleTicket } from "@/lib/iris/ticket-rules";
 import { Clock } from "lucide-react";
 
 export function PriorityBadge({ priority, size = "sm" }: { priority: Priority; size?: "sm" | "xs" }) {
@@ -41,21 +42,29 @@ export function StatusBadge({ status, size = "sm" }: { status: TicketStatus; siz
   );
 }
 
-export function SLABadge({ status, targetDate }: { status: SLAStatus; targetDate?: string | Date }) {
-  const config = SLA_STATUS_CONFIG[status];
+const SLA_VIEW_STATUS = { running: "on_track", at_risk: "at_risk", overdue: "breached" } as const satisfies Record<string, SLAStatus>;
+
+/** The ticket's SLA in one chip. Finished tickets show how they ended; information-only ones show nothing. */
+export function SLABadge({ ticket }: { ticket: RuleTicket }) {
   const [mounted, setMounted] = React.useState(false);
   React.useEffect(() => setMounted(true), []);
 
+  const view = slaView(ticket);
+  if (view.kind === "none") return null;
+  const chip = "inline-flex items-center gap-1 rounded font-medium px-1.5 py-px text-[10px]";
+  if (view.kind === "met" || view.kind === "late") {
+    return (
+      <span className={cn(chip, "bg-muted text-muted-foreground")}>
+        <Clock className="w-2.5 h-2.5" />
+        {view.kind === "met" ? "Met SLA" : `${formatLateness(view.lateMs)} late`}
+      </span>
+    );
+  }
+  const config = SLA_STATUS_CONFIG[view.kind === "paused" ? "paused" : SLA_VIEW_STATUS[view.kind]];
   return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1 rounded font-medium px-1.5 py-px text-[10px]",
-        config.bg,
-        config.text
-      )}
-    >
+    <span className={cn(chip, config.bg, config.text)}>
       <Clock className="w-2.5 h-2.5" />
-      {mounted && targetDate ? formatTimeRemaining(targetDate) : config.label}
+      {mounted && view.kind !== "paused" && view.target ? formatTimeRemaining(view.target) : config.label}
     </span>
   );
 }

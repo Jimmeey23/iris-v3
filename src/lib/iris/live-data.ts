@@ -221,8 +221,12 @@ export async function syncTickets(): Promise<number> {
   try {
     // Overlap by 5s so a write committed during the last sync isn't missed.
     const since = new Date(new Date(syncedAt).getTime() - 5_000).toISOString();
-    const r = await api<{ tickets: any[]; now?: string }>(`/api/tickets?since=${encodeURIComponent(since)}`);
+    const r = await api<{ tickets: any[]; deletedIds?: string[]; now?: string }>(`/api/tickets?since=${encodeURIComponent(since)}`);
     let changed = 0;
+    for (const id of r.deletedIds ?? []) {
+      const i = ALL_TICKETS.findIndex((x) => x.id === id);
+      if (i >= 0) { ALL_TICKETS.splice(i, 1); changed++; }
+    }
     for (const raw of r.tickets) {
       const t = reviveTicket(raw);
       const i = ALL_TICKETS.findIndex((x) => x.id === t.id);

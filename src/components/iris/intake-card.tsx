@@ -10,8 +10,11 @@ import { TrainerAvatar } from "@/components/iris/trainer-photo";
 import { useAppStore, type AgentTicketDraft, type IntakeState } from "@/lib/iris/store";
 import { ownerOptions } from "@/lib/iris/owner-options";
 import { STUDIOS, STUDIO_MAP, DEPT_MAP, DEPARTMENTS, EMPLOYEES, EMPLOYEE_MAP, PRIORITY_CONFIG } from "@/lib/iris/types";
-import { matchStudio, roomsFor } from "@/lib/iris/aliases";
-import type { MomenceEntity } from "@/components/iris/momence-search-field";
+import { roomsFor } from "@/lib/iris/aliases";
+import { IssueTypePicker } from "@/components/iris/issue-type-picker";
+import { useRoutePreview } from "@/components/iris/use-route-preview";
+import { issueTypeFor } from "@/lib/iris/issue-types";
+import { chooseIssueType, sessionPatch } from "@/lib/iris/report";
 import { api } from "@/lib/iris/live-data";
 import { slaPreview } from "@/lib/iris/sla-display";
 import { istDate } from "@/lib/iris/when";
@@ -19,7 +22,7 @@ import { realMomenceId } from "@/lib/iris/momence-id";
 import {
   buildRichDraft, memberLines, toMemberSnapshot, WHEN_CHIPS,
 } from "@/lib/iris/intake-details";
-import { fieldsFor, isSpecial, isVague, missingFields, UNKNOWN, type SpecField } from "@/lib/iris/intake-schema";
+import { essentialMissing, fieldsFor, isEssential, isSpecial, isVague, UNKNOWN, type SpecField } from "@/lib/iris/intake-schema";
 
 /** Which pickers and questions this report needs comes from the intake schema (one spec per subcategory). */
 type Need = "required" | "optional";
@@ -28,13 +31,13 @@ const HOSTED_SUBS = new Set(["Hosted Class Feedback"]);
 
 export const needsFor = (s: Pick<IntakeState, "category" | "subcategory" | "details" | "studioCode" | "when" | "aiFields">) => {
   const out: { member?: Need; session?: Need; trainer?: Need; studio?: Need; area?: Need; when?: Need } = {};
-  for (const f of fieldsFor(s)) if (isSpecial(f.key)) out[f.key] = f.required ? "required" : "optional";
+  for (const f of fieldsFor(s)) if (isSpecial(f.key)) out[f.key] = isEssential(f) ? "required" : "optional";
   return out;
 };
 
 export function missingRequired(s: IntakeState) {
   if (!s.category) return ["category"];
-  return missingFields(s).map((f) => f.label.toLowerCase());
+  return essentialMissing(s).map((f) => f.label.toLowerCase());
 }
 
 /** Build the ticket draft from the form - deterministic, no AI. */
@@ -128,32 +131,6 @@ export function IntakeCard({
   // Always merge into the latest saved state, so async updates (member profile) don't clobber edits.
   const latest = () => useAppStore.getState().aiMessages.find((m) => m.id === messageId)?.intake ?? state;
   const set = (patch: Partial<IntakeState>) => update(messageId, { intake: { ...latest(), ...patch } });
-  /** Pick a class and fill what the session already knows: name, date, time, trainer, location, studio, headcount. */
-  const pickSession = (e: MomenceEntity) => {
-    const cur = latest();
-    const x = e.session;
-    const patch: Partial<IntakeState> = {
-      session: { id: e.id, name: e.name, subtitle: e.subtitle, startsAt: x?.startsAt, teacher: x?.teacher ?? null, location: x?.location ?? null },
-    };
-    if (x) {
-      const d = new Date(x.startsAt);
-      const ok = !isNaN(+d);
-      const ymd = ok ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` : "";
-      const time = ok ? d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" }) + (x.durationMins ? ` (${x.durationMins} min)` : "") : "";
-      if (ok) patch.when = d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
-      if (x.teacher) patch.trainer = { id: x.teacher, name: x.teacher };
-      const studio = x.location ? matchStudio(x.location) : null;
-      if (studio) patch.studioCode = studio;
-      const filled: Record<string, string> = { eventName: e.name };
-      if (ymd) filled.eventDate = ymd;
-      if (time) filled.eventTime = time;
-      if (x.location) filled.classLocation = x.location;
-      if (x.booked) filled.headcount = String(x.booked);
-      // Session facts win over earlier guesses; typed answers to other fields are kept.
-      patch.details = { ...(cur.details ?? {}), ...filled };
-    }
-    set(patch);
-  };
   const setDetail = (key: string, value: string) => set({ details: { ...(latest().details ?? {}), [key]: value } });
   const [loadingMember, setLoadingMember] = React.useState(false);
   const pickMember = async (id: string, name: string) => {
@@ -170,28 +147,18 @@ export function IntakeCard({
     }
   };
   const detailFields = fieldsFor(state).filter((f) => !isSpecial(f.key));
-  const cat = state.taxonomy.find((c) => c.category === state.category);
   const needs = needsFor(state);
   const missing = missingRequired(state);
   // P0 never waits on paperwork: it can be filed with gaps, which are listed in the ticket.
   const urgentBypass = state.priority === "P0" && !!state.category && missing.length > 0;
   const locked = state.done;
 
-  const chooseCategory = (category: string, subcategory: string | null = null) => {
-    const c = state.taxonomy.find((x) => x.category === category);
-    const sub = subcategory ? c?.subcategories.find((s) => s.name === subcategory) : undefined;
-    set({
-      category,
-      subcategory: sub?.name ?? null,
-      department: sub?.department ?? c?.department ?? null,
-      priority: state.prioritySuggested ? sub?.priority ?? state.priority : state.priority,
-      routing: null,
-    });
-  };
+  const chooseCategory = (category: string, subcategory: string | null = null) => set(chooseIssueType(state, category, subcategory));
+  useRoutePreview(state, set, !locked);
 
   // Questions still open when the card appeared stay on screen while they are being answered;
   // hiding a box after its first letter would make it impossible to type in.
-  const missingNow = state.category ? missingFields(state) : [];
+  const missingNow = state.category ? essentialMissing(state) : [];
   const askKey = `${state.category}|${state.subcategory}`;
   const [asked, setAsked] = React.useState<{ key: string; fields: string[] }>({ key: askKey, fields: [] });
   const known = asked.key === askKey ? asked.fields : [];
@@ -316,7 +283,7 @@ export function IntakeCard({
                 type="momence_session"
                 sessionTypes={HOSTED_SUBS.has(state.subcategory ?? "") ? ["private", "fitness"] : undefined}
                 placeholder={HOSTED_SUBS.has(state.subcategory ?? "") ? "Search hosted / private classes…" : state.classFormat ? `Search “${state.classFormat}” classes` : undefined}
-                onSelect={(e) => e.id && pickSession(e)}
+                onSelect={(e) => e.id && set(sessionPatch(latest(), e))}
               />
             )}
           </Row>
@@ -349,29 +316,9 @@ export function IntakeCard({
   };
   const special = (k: keyof typeof needs) => needs[k] && <React.Fragment key={k}>{rows[k]}</React.Fragment>;
   const categoryRow = (
-    <Row label="Category" need="required" done={!!state.category}>
-          <div className="grid grid-cols-2 gap-2">
-            <div className="relative">
-              <Sel value={state.category ?? ""} onChange={(e) => e.target.value && chooseCategory(e.target.value)}>
-                <option value="">Choose category…</option>
-                {state.taxonomy.map((c) => (
-                  <option key={c.category} value={c.category}>{c.category}</option>
-                ))}
-              </Sel>
-            </div>
-            <Sel
-             
-              value={state.subcategory ?? ""}
-              disabled={!cat}
-              onChange={(e) => chooseCategory(state.category!, e.target.value || null)}
-            >
-              <option value="">{cat ? "Subcategory…" : "-"}</option>
-              {cat?.subcategories.map((s) => (
-                <option key={s.name} value={s.name}>{s.name}</option>
-              ))}
-            </Sel>
-          </div>
-        </Row>
+    <Row label="Type" need="required" done={!!state.category}>
+      <IssueTypePicker category={state.category} subcategory={state.subcategory} onChange={chooseCategory} />
+    </Row>
   );
   const gaps = fieldsFor(state).filter((f) => known.includes(f.key) || fresh.includes(f.key));
 
@@ -379,7 +326,7 @@ export function IntakeCard({
 
   const draft = state.category ? buildRichDraft(state, useAppStore.getState().currentUser) : null;
   const facts: Array<[string, string | null | undefined]> = [
-    ["Type", state.subcategory ?? state.category],
+    ["Type", issueTypeFor(state.category, state.subcategory)?.label ?? state.subcategory ?? state.category],
     ["Where", [state.studioCode && STUDIO_MAP[state.studioCode]?.name.split(",")[0], state.area].filter(Boolean).join(", ")],
     ["Member", state.member?.name ?? state.clientNameHint],
     ["Trainer", state.trainer?.name ?? state.trainerNameHint],
@@ -437,7 +384,7 @@ export function IntakeCard({
               <div className="flex flex-wrap gap-1.5 py-1.5">
                 {state.suggestions.slice(0, 4).map((s) => (
                   <button key={`${s.category}|${s.subcategory}`} onClick={() => chooseCategory(s.category, s.subcategory)} className={chip(false)}>
-                    {s.subcategory ?? s.category}
+                    {issueTypeFor(s.category, s.subcategory)?.label ?? s.subcategory ?? s.category}
                   </button>
                 ))}
               </div>
@@ -484,7 +431,7 @@ export function IntakeCard({
             {detailFields.length > 0 && (
               <Section title="What happened">
                 {detailFields.map((f) => (
-                  <DetailRow key={f.key} field={f} value={state.details?.[f.key] ?? ""} onChange={(v) => setDetail(f.key, v)} />
+                  <DetailRow key={f.key} field={{ ...f, required: isEssential(f) || missingNow.some((m) => m.key === f.key) }} value={state.details?.[f.key] ?? ""} onChange={(v) => setDetail(f.key, v)} />
                 ))}
               </Section>
             )}
@@ -543,14 +490,14 @@ export function IntakeCard({
   );
 }
 
-const chip = (on: boolean) =>
+export const chip = (on: boolean) =>
   cn(
     "h-7 px-3 inline-flex items-center rounded-full border text-[11.5px] transition-colors",
     on ? "border-primary bg-primary text-primary-foreground font-medium shadow-xs" : "border-border bg-background hover:border-primary/50 hover:bg-primary/5",
   );
 
 /** One schema question, rendered by its kind. "Don't know" always counts as an answer. */
-function DetailRow({ field: f, value: v, onChange }: { field: SpecField; value: string; onChange: (v: string) => void }) {
+export function DetailRow({ field: f, value: v, onChange }: { field: SpecField; value: string; onChange: (v: string) => void }) {
   const unknown = v === UNKNOWN;
   const vague = Boolean(f.mustKnow && v.trim() && isVague(v));
   const dontKnow = f.mustKnow ? null : (

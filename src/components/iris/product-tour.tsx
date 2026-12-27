@@ -3,6 +3,7 @@
 import * as React from "react";
 import { ArrowLeft, ArrowRight, Check, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { sectionOf } from "@/lib/iris/nav";
 import { useAppStore, type ViewName } from "@/lib/iris/store";
 import { useUserCollections } from "@/lib/iris/user-collections";
 import { ALL_TICKETS } from "@/lib/iris/sample-tickets";
@@ -31,6 +32,8 @@ type Step = {
   target?: string;
   /** View to open before showing the step (info steps only). */
   view?: ViewName;
+  /** Screen whose part of the menu holds the target, for task steps that point at a tab. */
+  from?: ViewName;
   /** Close any open ticket first so list-level controls are visible. */
   closeTicket?: boolean;
   title: string;
@@ -55,25 +58,25 @@ const STEPS: Step[] = [
   },
   {
     id: "open-ai",
-    target: "nav-ai_assistant",
+    target: "nav-report",
     title: "Report an issue",
-    body: "Every new issue starts in AI Assistant.",
-    task: { kind: "view", view: "ai_assistant", hint: "Click AI Assistant" },
+    body: "Every new issue starts here.",
+    task: { kind: "view", view: "report", hint: "Click Report" },
   },
   {
     id: "chat",
-    target: "ai-input",
-    view: "ai_assistant",
+    target: "report-text",
+    view: "report",
     title: "Describe it in your own words",
-    body: "Write what happened, like a normal message. IRIS picks the category, owner and deadline, then asks only for what's missing. You can also ask questions, like “How many tickets are open at Bandra?”",
+    body: "Write what happened, like a normal message. IRIS picks the type, owner and deadline, then asks only for what's missing. For questions, like “How many tickets are open at Bandra?”, use Ask IRIS.",
     task: { kind: "click", hint: "Click the message box" },
   },
   {
     id: "open-tickets",
     target: "nav-all_tickets",
     title: "Find any ticket",
-    body: "All Tickets is one searchable, filterable list of everything reported.",
-    task: { kind: "view", view: "all_tickets", hint: "Click All Tickets" },
+    body: "One searchable list of everything reported. Tabs at the top show your department, and what is escalated or late.",
+    task: { kind: "view", view: "all_tickets", hint: "Click Tickets" },
   },
   {
     id: "open-ticket",
@@ -112,6 +115,7 @@ const STEPS: Step[] = [
   {
     id: "templates",
     target: "nav-templates",
+    from: "knowledge_base",
     title: "Use a ready-made form",
     body: "Forms for common issues. Save a draft and finish it later.",
     task: { kind: "view", view: "templates", hint: "Click Templates" },
@@ -119,8 +123,9 @@ const STEPS: Step[] = [
   {
     id: "escalations",
     target: "nav-escalations",
+    view: "all_tickets",
     title: "Overdue tickets",
-    body: "Tickets past their deadline land here, and IRIS reminds the owner for you.",
+    body: "Tickets past their deadline are on this tab, and IRIS reminds the owner for you.",
   },
   {
     id: "notifications",
@@ -131,7 +136,7 @@ const STEPS: Step[] = [
   {
     id: "done",
     title: "You're all set",
-    body: "Spot a problem? Tell AI Assistant. Have an idea? Use the feedback button at the top. Happy Diwali!",
+    body: "Spot a problem? Choose Report. Have an idea? Use the feedback button at the top. Happy Diwali!",
     cta: "Start using IRIS",
   },
 ];
@@ -187,6 +192,8 @@ export function ProductTour({ paletteOpen, openPalette }: { paletteOpen: boolean
     if (!active) return;
     if (step.closeTicket && selectedTicketId) selectTicket(null);
     if (step.view && !step.task && currentView !== step.view) setCurrentView(step.view);
+    // A tab can only be pointed at once its part of the menu is open.
+    if (step.from && sectionOf(currentView) !== sectionOf(step.from)) setCurrentView(step.from);
   }, [active, step, currentView, setCurrentView, selectedTicketId, selectTicket]);
 
   // "click" tasks: listen on the real element for a click or focus.

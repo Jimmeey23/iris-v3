@@ -6,6 +6,8 @@
  * names no room stays "studio-wide" rather than being guessed into one.
  */
 
+import { isPastSla } from "./ticket-rules";
+
 export type Spot = { x: number; y: number; w: number; h: number };
 export type Room = { name: string; spot: Spot; match: RegExp };
 export type Plan = { code: string; label: string; src: string; width: number; height: number; rooms: Room[] };
@@ -97,7 +99,7 @@ export type RoomState = "breached" | "urgent" | "open" | "clear";
 
 export function roomState(tickets: { priority: string; slaStatus: string; status: string }[]): RoomState {
   const open = tickets.filter((t) => t.status !== "resolved" && t.status !== "closed");
-  if (open.some((t) => t.slaStatus === "breached")) return "breached";
+  if (open.some((t) => isPastSla(t))) return "breached";
   if (open.some((t) => t.priority === "P0" || t.priority === "P1")) return "urgent";
   if (open.length) return "open";
   return "clear";

@@ -1,26 +1,37 @@
 "use client";
 
 import * as React from "react";
+import dynamic from "next/dynamic";
 import { AppShell } from "@/components/iris/app-shell";
 import { IntroAnimation } from "@/components/iris/intro-animation";
-import { TodayView } from "@/components/iris/views/today";
-import { OverviewView } from "@/components/iris/views/overview";
-import { AIAssistantView } from "@/components/iris/views/ai-assistant";
-import { AllTicketsView } from "@/components/iris/views/all-tickets";
-import { AnalyticsView } from "@/components/iris/views/analytics";
-import { TemplatesView } from "@/components/iris/views/templates";
-import { ReportsView } from "@/components/iris/views/reports";
-import { MomenceView } from "@/components/iris/views/momence";
-import { EmailTemplatesView } from "@/components/iris/views/email-templates";
-import { SettingsView } from "@/components/iris/views/settings";
-import { KnowledgeBaseView } from "@/components/iris/views/knowledge-base";
-import { TrainersView } from "@/components/iris/views/trainers";
-import { EquipmentView } from "@/components/iris/views/equipment";
-import { RadarView } from "@/components/iris/views/radar";
+import { IrisLoader } from "@/components/iris/iris-loader";
 import { useAppStore } from "@/lib/iris/store";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthGate } from "@/components/iris/auth-gate";
 import { Lock } from "lucide-react";
+
+const loading = () => (
+  <div className="flex h-full items-center justify-center" role="status" aria-label="Loading">
+    <IrisLoader />
+  </div>
+);
+// Each screen is downloaded when it is first opened, so signing in does not wait for all of them.
+const TodayView = dynamic(() => import("@/components/iris/views/today").then((m) => m.TodayView), { loading });
+const OverviewView = dynamic(() => import("@/components/iris/views/overview").then((m) => m.OverviewView), { loading });
+const ReportView = dynamic(() => import("@/components/iris/views/report").then((m) => m.ReportView), { loading });
+const AIAssistantView = dynamic(() => import("@/components/iris/views/ai-assistant").then((m) => m.AIAssistantView), { loading });
+const AllTicketsView = dynamic(() => import("@/components/iris/views/all-tickets").then((m) => m.AllTicketsView), { loading });
+const AnalyticsView = dynamic(() => import("@/components/iris/views/analytics").then((m) => m.AnalyticsView), { loading });
+const TemplatesView = dynamic(() => import("@/components/iris/views/templates").then((m) => m.TemplatesView), { loading });
+const ReportsView = dynamic(() => import("@/components/iris/views/reports").then((m) => m.ReportsView), { loading });
+const MomenceView = dynamic(() => import("@/components/iris/views/momence").then((m) => m.MomenceView), { loading });
+const EmailTemplatesView = dynamic(() => import("@/components/iris/views/email-templates").then((m) => m.EmailTemplatesView), { loading });
+const SettingsView = dynamic(() => import("@/components/iris/views/settings").then((m) => m.SettingsView), { loading });
+const KnowledgeBaseView = dynamic(() => import("@/components/iris/views/knowledge-base").then((m) => m.KnowledgeBaseView), { loading });
+const TrainersView = dynamic(() => import("@/components/iris/views/trainers").then((m) => m.TrainersView), { loading });
+const EquipmentView = dynamic(() => import("@/components/iris/views/equipment").then((m) => m.EquipmentView), { loading });
+const RadarView = dynamic(() => import("@/components/iris/views/radar").then((m) => m.RadarView), { loading });
+const FeedbackView = dynamic(() => import("@/components/iris/views/feedback").then((m) => m.FeedbackView), { loading });
 
 function LockedView({ title, who = "admins" }: { title: string; who?: string }) {
   return (
@@ -48,6 +59,8 @@ export default function Home() {
       <AppShell>
         {currentView === "today" && <TodayView />}
         {currentView === "overview" && <OverviewView />}
+        {currentView === "report" && <ReportView />}
+        {currentView === "feedback" && <FeedbackView />}
         {currentView === "ai_assistant" && <AIAssistantView />}
         {currentView === "all_tickets" && <AllTicketsView filterMode="all" />}
         {currentView === "my_tickets" && <AllTicketsView filterMode="my" />}

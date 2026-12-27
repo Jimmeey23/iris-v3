@@ -5,6 +5,7 @@
 // that imported it sees the live data. Use the helpers in ./live-data to change it.
 
 import { EMPLOYEE_MAP, DEPT_MAP, STUDIO_MAP, Priority, TicketStatus, SLAStatus } from "./types";
+import { ownedBy } from "./ticket-rules";
 
 export interface Ticket {
   id: string;
@@ -69,7 +70,7 @@ export function getAssignees(ticket: Ticket) {
 }
 /** True if the employee is the primary or a secondary owner. */
 export function isOwner(ticket: Ticket, employeeId: string) {
-  return ticket.assigneeId === employeeId || !!ticket.assigneeIds?.includes(employeeId);
+  return ownedBy(ticket, employeeId);
 }
 export function isMine(ticket: Ticket, employeeId: string) {
   return isOwner(ticket, employeeId) || ticket.reporterId === employeeId;

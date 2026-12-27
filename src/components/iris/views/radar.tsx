@@ -4,6 +4,7 @@ import * as React from "react";
 import { Radar as RadarIcon, MapPin, CheckCircle2 } from "lucide-react";
 import { ALL_TICKETS, getAssignee, type Ticket } from "@/lib/iris/sample-tickets";
 import { useAppStore } from "@/lib/iris/store";
+import { isPastSla } from "@/lib/iris/ticket-rules";
 import { PLANS, roomFor, roomState, type Plan, type RoomState } from "@/lib/iris/radar";
 import { PriorityBadge, SLABadge, StatusBadge } from "../badges";
 import { RelativeTime } from "../relative-time";
@@ -56,7 +57,7 @@ export function RadarView() {
 
   const selected = room && rooms.has(room) ? room : null;
   const list = (selected ? rooms.get(selected)! : [...rooms.values()].flat()).slice().sort((a, b) => {
-    const rank = (t: Ticket) => (t.slaStatus === "breached" ? 0 : t.priority === "P0" ? 1 : t.priority === "P1" ? 2 : 3);
+    const rank = (t: Ticket) => (isPastSla(t) ? 0 : t.priority === "P0" ? 1 : t.priority === "P1" ? 2 : 3);
     return rank(a) - rank(b) || new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
   });
   const studioTotal = byStudio.get(plan.code)?.length ?? 0;
@@ -85,7 +86,7 @@ export function RadarView() {
       <div className="flex gap-2 flex-wrap" role="tablist" aria-label="Studio">
         {PLANS.map((p) => {
           const n = byStudio.get(p.code)?.length ?? 0;
-          const breached = (byStudio.get(p.code) ?? []).filter((t) => t.slaStatus === "breached" && t.status !== "resolved" && t.status !== "closed").length;
+          const breached = (byStudio.get(p.code) ?? []).filter((t) => isPastSla(t)).length;
           return (
             <button key={p.code} role="tab" aria-selected={code === p.code} onClick={() => { setCode(p.code); setRoom(null); }}
               className={cn("flex items-center gap-2 h-9 px-3.5 rounded-xl border text-[12px] font-medium transition-colors",
@@ -145,7 +146,7 @@ export function RadarView() {
                   </div>
                   <div className="text-[12.5px] font-medium leading-snug line-clamp-2 mt-0.5">{t.title}</div>
                   <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-                    <StatusBadge status={t.status} /><SLABadge status={t.slaStatus} targetDate={t.slaResolutionTarget} />
+                    <StatusBadge status={t.status} /><SLABadge ticket={t} />
                     <span className="text-[10px] text-muted-foreground ml-auto truncate">{getAssignee(t)?.name ?? "Unassigned"}</span>
                   </div>
                 </button>

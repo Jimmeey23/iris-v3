@@ -10,6 +10,7 @@
  * answer - returns null and goes to Claude.
  */
 
+import { isPastSla } from "./ticket-rules";
 import { ALL_TICKETS, getAssignee } from "./sample-tickets";
 import { STATUS_CONFIG, STUDIOS, type Priority } from "./types";
 import type { AgentTicketDraft, CurrentUser } from "./store";
@@ -123,7 +124,7 @@ export async function routeDeterministic(raw: string, ctx: Ctx): Promise<RuleRep
     }
     if (/\bunassigned\b/i.test(text)) { list = list.filter((x) => !x.assigneeId); parts.push("unassigned"); }
     if (/\b(breach|overdue)/i.test(text)) {
-      list = list.filter((x) => x.slaStatus === "breached" || (x.slaStatus !== "paused" && x.slaResolutionTarget && +new Date(x.slaResolutionTarget) < Date.now()));
+      list = list.filter((x) => isPastSla(x));
       parts.push("past their deadline");
     }
     if (/\bescalat/i.test(text)) { list = list.filter((x) => x.status === "escalated" || x.escalationLevel > 0); parts.push("escalated"); }
