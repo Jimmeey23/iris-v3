@@ -41,7 +41,7 @@ export const DIGEST_TYPES: DigestType[] = [
   {
     code: "weekly_digest",
     name: "Weekly Operations Digest",
-    schedule: "Sent on request. Managers also receive an automatic digest on Mondays from 9:00 am IST",
+    schedule: "Sent on request. Managers and admins also receive an automatic digest on Mondays from 9:00 am IST",
     description: "Weekly recap with trends, top issue categories, team performance, and recommendations for the week ahead.",
   },
 ];

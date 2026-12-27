@@ -154,14 +154,6 @@ export async function GET() {
       },
       rules: data.rules,
       overrides: (data.settings["email.template_overrides"] ?? {}) as EmailTemplateOverridesMap,
-      digestSchedule: (data.settings["email.digest_schedule"] ?? {
-        dailyEnabled: true,
-        dailyTimeIst: "08:00",
-        weeklyEnabled: true,
-        weeklyDay: "Monday",
-        weeklyTimeIst: "08:00",
-        recipients: "managers_and_admins",
-      }) as Record<string, unknown>,
       recentLogs: recentRes.rows,
     });
   } catch (err) {
@@ -204,15 +196,6 @@ export async function POST(req: NextRequest) {
         return next;
       });
       return NextResponse.json({ ok: true, overrides: saved });
-    }
-
-    if (action === "save_schedule") {
-      if (!isManagerOrAdmin) return NextResponse.json({ error: "Manager or admin access required" }, { status: 403 });
-      const schedule = body.schedule && typeof body.schedule === "object" ? body.schedule : {};
-      await withUser(session.user_id, async (c) => {
-        await c.query("select save_setting('email.digest_schedule', $1::jsonb)", [JSON.stringify(schedule)]);
-      });
-      return NextResponse.json({ ok: true, digestSchedule: schedule });
     }
 
     if (action === "toggle_rule") {
