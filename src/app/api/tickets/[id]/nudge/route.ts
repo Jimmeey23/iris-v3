@@ -58,8 +58,8 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/tickets
     const actorName =
       (await client.query("select name from employees where id = $1", [session.employee_id])).rows[0]?.name ?? session.email;
 
-    const title = `Nudge: please close ${t.ticket_id} on priority`;
-    const body = message || `${actorName} is asking you to resolve "${t.title}" as a priority.`;
+    const title = "Priority request on your ticket";
+    const body = `${t.ticket_id}: ${t.title}\n${message ? `${actorName}: ${message}` : `${actorName} has asked you to prioritise this. Post an update with a completion date, or mark it resolved.`}`;
     const sent: string[] = [];
     const skipped: string[] = [];
     for (const p of people) {

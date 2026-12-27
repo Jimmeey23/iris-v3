@@ -8,7 +8,7 @@ import { runHealthChecks } from "./health-checks";
 import { TICKET_SELECT, toClientTicket } from "./tickets";
 import { bestThisWeek, buildScoreboard, onTimePct, updatesPct, type ScoreRow } from "@/lib/iris/scoreboard";
 import type { Ticket } from "@/lib/iris/sample-tickets";
-import { BRAND, FONT, emailDocument, esc, greeting, grid, label, section, button } from "./email-layout";
+import { BRAND, FONT, emailDocument, esc, greeting, grid, label, section, button, stepList } from "./email-layout";
 
 /**
  * Monday-morning digest for managers and admins.
@@ -137,7 +137,7 @@ const hours = (h: number | null) => (h === null ? "-" : h < 1 ? `${Math.round(h 
 
 export function renderDigest(d: Digest, name: string | null, appUrl: string): { subject: string; html: string; text: string } {
   const delta = d.createdPrev ? Math.round(((d.created - d.createdPrev) / d.createdPrev) * 100) : null;
-  const subject = `IRIS weekly: ${d.created} new, ${d.resolved} resolved, ${d.breachedOpen} past SLA · ${d.week}`;
+  const subject = `IRIS weekly digest ${d.week}: ${d.breachedOpen} past deadline, ${d.openNow} open, ${d.resolved} resolved`;
   const stat = (title: string, value: string, sub = "") =>
     `<div style="border:1px solid ${BRAND.line};border-radius:12px;padding:14px 16px;font-family:${FONT}">
        ${label(title)}<div style="font-size:24px;font-weight:700;color:${BRAND.ink};margin-top:4px">${esc(value)}</div>
@@ -151,34 +151,53 @@ export function renderDigest(d: Digest, name: string | null, appUrl: string): { 
 
   const pct = (n: number | null) => (n === null ? "-" : `${n}%`);
   const best = bestThisWeek(d.team).map((r) => r.name);
-  const thanks = best.length ? `Everything on time and every update kept: ${best.join(", ")}. Worth a thank you.` : "";
+  const thanks = best.length ? `${best.join(", ")} completed every ticket on time and kept every update. Please take a moment to thank them.` : "";
+
+  const s = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+  const quiet = d.team.filter((r) => r.updatesMissed > 0).length;
+  const unowned = d.oldestOpen.filter((t) => t.owner === "Unassigned");
+  const actions = [
+    d.breachedOpen ? `Agree a new completion date with the owners of ${s(d.breachedOpen, "overdue ticket")}, and clear anything blocking them.` : "",
+    unowned.length ? `Assign an owner to ${unowned.map((t) => t.ticket).join(", ")}.` : "",
+    quiet ? `Check in with ${s(quiet, "owner")} who missed an update, and ask what support is needed.` : "",
+    d.recurrence.failed ? `Review ${s(d.recurrence.failed, "repair")} where the fault returned, and plan a lasting fix.` : "",
+    d.recurrence.due ? `Complete ${s(d.recurrence.due, "repair re-check")} now due.` : "",
+    d.health?.errors ? `Correct ${s(d.health.errors, "settings problem")} listed below.` : "",
+  ].filter(Boolean);
+  const intro = `This is the position across ${d.scope} for the last 7 days.${d.breachedOpen ? ` ${s(d.breachedOpen, "open ticket")} ${d.breachedOpen === 1 ? "is" : "are"} past deadline.` : " No open ticket is past its deadline."}`;
+  const link = (ref: string) => `<a href="${esc(`${appUrl.replace(/\/+$/, "")}/tickets/${encodeURIComponent(ref)}`)}" style="color:${BRAND.indigo};font-weight:600;text-decoration:none">${esc(ref)}</a>`;
 
   const body = [
-    section(`<p style="font-family:${FONT};font-size:15px;color:${BRAND.ink};margin:0">${esc(greeting(name))} here's ${esc(d.scope)} for the last 7 days.</p>`),
+    section(`<h1 class="e-h1" style="margin:0 0 14px;font-family:${FONT};font-size:23px;line-height:1.3;font-weight:700;color:${BRAND.ink}">Weekly operations digest</h1>
+      <p style="font-family:${FONT};font-size:15px;line-height:1.65;color:${BRAND.body};margin:0 0 8px">${esc(greeting(name))}</p>
+      <p style="font-family:${FONT};font-size:15px;line-height:1.65;color:${BRAND.body};margin:0">${esc(intro)}</p>`),
     section(grid([
       stat("New tickets", String(d.created), delta === null ? "" : `${delta >= 0 ? "+" : ""}${delta}% vs previous week`),
       stat("Resolved", String(d.resolved), d.avgResolutionH === null ? "" : `avg ${hours(d.avgResolutionH)} to resolve`),
-      stat("Open now", String(d.openNow), d.breachedOpen ? `${d.breachedOpen} past SLA` : "none past SLA"),
+      stat("Open now", String(d.openNow), d.breachedOpen ? `${d.breachedOpen} past deadline` : "none past deadline"),
       stat("First response", hours(d.avgFirstResponseH), d.responded ? `avg across ${d.responded} tickets` : "none recorded this week"),
     ], 2)),
+    actions.length ? section(`${label("Suggested priorities this week", BRAND.ink)}${stepList(actions)}`) : "",
     list("Most reported this week", d.topIssues.map((i) => tr(esc(i.issue), String(i.count)))),
-    thanks ? section(`<p style="font-family:${FONT};font-size:13px;color:${BRAND.ink};margin:0">${label("Best this week")}<br>${esc(thanks)}</p>`) : "",
-    list("How each owner did", d.team.slice(0, 12).map((r) =>
+    thanks ? section(`${label("Recognition")}<p style="font-family:${FONT};font-size:14px;line-height:1.6;color:${BRAND.body};margin:0">${esc(thanks)}</p>`) : "",
+    list("Owner summary", d.team.slice(0, 12).map((r) =>
       tr(`${esc(r.name)}<br><span style="color:${BRAND.faint};font-size:12px">${r.finished} finished, ${r.open} open${r.late ? `, ${r.late} late` : ""}</span>`, `${pct(onTimePct(r))} on time<br><span style="color:${BRAND.faint};font-size:12px">${pct(updatesPct(r))} updates kept</span>`))),
-    list("Oldest open tickets", d.oldestOpen.map((t) => tr(`<b>${esc(t.ticket)}</b> ${esc(t.title.slice(0, 70))}<br><span style="color:${BRAND.faint};font-size:12px">${esc(t.priority)} · ${esc(t.owner)}</span>`, `${t.ageDays}d`))),
+    list("Oldest open tickets", d.oldestOpen.map((t) => tr(`${link(t.ticket)} ${esc(t.title.slice(0, 70))}<br><span style="color:${BRAND.faint};font-size:12px">${esc(t.priority)} · ${esc(t.owner)}</span>`, `${t.ageDays}d`))),
     d.recurrence.due || d.recurrence.failed
-      ? section(`<p style="font-family:${FONT};font-size:13px;color:${BRAND.ink};margin:0">${label("Repair re-checks")}<br>${d.recurrence.due} due now${d.recurrence.failed ? ` · <b style="color:#b42318">${d.recurrence.failed} fault${d.recurrence.failed > 1 ? "s" : ""} returned this week</b>` : ""}.</p>`)
+      ? section(`${label("Repair re-checks")}<p style="font-family:${FONT};font-size:14px;line-height:1.6;color:${BRAND.body};margin:0">${d.recurrence.due} due now${d.recurrence.failed ? ` · <b style="color:#b42318">${d.recurrence.failed} fault${d.recurrence.failed > 1 ? "s" : ""} returned this week</b>` : ""}.</p>`)
       : "",
     d.trainers ? list("Lowest trainer scores · last 30 days", d.trainers.map((t) => tr(esc(t.name), `${t.score}% · ${esc(t.band)}`))) : "",
     d.health && (d.health.errors || d.health.warnings)
-      ? section(`<p style="font-family:${FONT};font-size:13px;color:${BRAND.ink};margin:0">${label("Settings health")}<br>${d.health.errors} problem${d.health.errors === 1 ? "" : "s"}, ${d.health.warnings} warning${d.health.warnings === 1 ? "" : "s"}: ${d.health.top.map(esc).join("; ")}.</p>`)
+      ? section(`${label("Settings health")}<p style="font-family:${FONT};font-size:14px;line-height:1.6;color:${BRAND.body};margin:0">${d.health.errors} problem${d.health.errors === 1 ? "" : "s"}, ${d.health.warnings} warning${d.health.warnings === 1 ? "" : "s"}: ${d.health.top.map(esc).join("; ")}.</p>`)
       : "",
     section(button(appUrl, "Open IRIS")),
   ].join("");
 
   const text = [
-    `${greeting(name)} here's ${d.scope} for the last 7 days (${d.week}).`,
-    `New ${d.created} · Resolved ${d.resolved} · Open ${d.openNow} (${d.breachedOpen} past SLA) · First response ${hours(d.avgFirstResponseH)}`,
+    greeting(name),
+    `${intro} (${d.week})`,
+    `New ${d.created} · Resolved ${d.resolved} · Open ${d.openNow} (${d.breachedOpen} past deadline) · First response ${hours(d.avgFirstResponseH)}`,
+    actions.length ? `Suggested priorities:\n${actions.map((a, i) => `${i + 1}. ${a}`).join("\n")}` : "",
     d.topIssues.length ? `Most reported: ${d.topIssues.map((i) => `${i.issue} (${i.count})`).join(", ")}` : "",
     thanks,
     d.team.length ? `Owners: ${d.team.slice(0, 12).map((r) => `${r.name} ${pct(onTimePct(r))} on time, ${pct(updatesPct(r))} updates kept, ${r.late} late`).join("; ")}` : "",
@@ -196,7 +215,7 @@ export function renderDigest(d: Digest, name: string | null, appUrl: string): { 
       context: `Weekly digest · ${d.week}`,
       accent: BRAND.obsidian,
       body,
-      footer: "You get this because you manage tickets in IRIS. Admins can turn it off in Settings → Organization & Limits.",
+      footer: "You are receiving this because you manage tickets in IRIS. Admins can turn it off in Settings → Organization &amp; Limits.",
     }),
   };
 }

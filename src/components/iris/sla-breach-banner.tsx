@@ -38,7 +38,7 @@ const DISMISS_KEY = "iris.slaBanner.dismissed";
 const HOUR_OPTIONS = [1, 2, 4, 8, 24, 48];
 
 function lateBy(target: string | null, now: number) {
-  if (!target) return "past SLA";
+  if (!target) return "past deadline";
   const mins = Math.max(0, Math.floor((now - new Date(target).getTime()) / 60_000));
   const d = Math.floor(mins / 1440);
   const h = Math.floor((mins % 1440) / 60);
@@ -144,17 +144,17 @@ export function SlaBreachBanner() {
             </span>
             <div className="flex-1 min-w-[220px]">
               <div className="text-[14px] font-semibold leading-tight">
-                {breaches.length} of your ticket{breaches.length === 1 ? " has" : "s have"} past SLA
+                {breaches.length} of your tickets {breaches.length === 1 ? "needs" : "need"} attention
               </div>
               <div className="text-[11.5px] text-white/85">
-                Reply and resolve, or ask your reporting manager for more time. This stays until every ticket is resolved or back within SLA.
+                Post the cause of the delay and a completion date, resolve the ticket, or ask your reporting manager for more time. This notice clears once every ticket is back on track.
               </div>
             </div>
             <button
               onClick={() => selectTicket(breaches[0].id)}
               className="inline-flex items-center gap-1 rounded-lg bg-white text-red-800 px-3 py-1.5 text-[12px] font-semibold hover:bg-white/90"
             >
-              Open first breached ticket <ChevronRight className="w-3.5 h-3.5" />
+              Open first ticket <ChevronRight className="w-3.5 h-3.5" />
             </button>
           </div>
           {visible.length > 0 && (
@@ -164,7 +164,7 @@ export function SlaBreachBanner() {
                   <span className="font-mono text-white/80 shrink-0">{b.ticketId ?? b.id.slice(0, 8)}</span>
                   <span className="flex-1 min-w-[140px] truncate">{b.title}</span>
                   <span className="shrink-0 rounded-full bg-white text-red-700 px-2 py-0.5 text-[11px] font-bold tabular-nums">
-                    {b.kind === "response" ? `Response overdue ${lateBy(b.slaResponseTarget ?? null, now)}` : lateBy(b.slaResolutionTarget, now)}
+                    {b.kind === "response" ? `First response ${lateBy(b.slaResponseTarget ?? null, now)}` : lateBy(b.slaResolutionTarget, now)}
                   </span>
                   <button
                     onClick={() => selectTicket(b.id)}
@@ -201,7 +201,7 @@ export function SlaBreachBanner() {
       {approvals.length > 0 && (
         <div className="shrink-0 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-300/70 text-amber-950 dark:text-amber-100">
           <div className="px-3 sm:px-5 pt-2 text-[12px] font-semibold">
-            {approvals.length} request{approvals.length === 1 ? "" : "s"} for more SLA time need your approval
+            {approvals.length} request{approvals.length === 1 ? "" : "s"} for more time {approvals.length === 1 ? "needs" : "need"} your approval
           </div>
           <ul className="max-h-[96px] overflow-y-auto px-3 sm:px-5 pb-1.5">
             {approvals.map((a) => (

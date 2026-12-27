@@ -29,14 +29,6 @@ export type EmailServiceStatus = {
   };
   rules: Array<{ event: string; in_app: boolean; email: boolean; whatsapp: boolean }>;
   overrides: EmailTemplateOverridesMap;
-  digestSchedule: {
-    dailyEnabled?: boolean;
-    dailyTimeIst?: string;
-    weeklyEnabled?: boolean;
-    weeklyDay?: string;
-    weeklyTimeIst?: string;
-    recipients?: string;
-  };
   recentLogs: Array<{
     id: string;
     event: string;

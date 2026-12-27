@@ -48,7 +48,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { EmailServiceStatus } from "@/components/iris/views/email-templates/service-status";
-import { TemplateOverrideModal, DigestScheduleModal } from "@/components/iris/views/email-templates/dialogs";
+import { TemplateOverrideModal } from "@/components/iris/views/email-templates/dialogs";
 
 const SAMPLE_PREVIEW_TICKET: EmailTicketContext = {
   id: "tkt_sample_preview",
@@ -75,7 +75,10 @@ const SAMPLE_PREVIEW_TICKET: EmailTicketContext = {
   resolutionSummary:
     "HVAC technician cleared condenser fault, recharged refrigerant line, verified 19.5°C floor temperature, and scheduled a 5-day preventive follow-up check.",
   escalationLevel: 1,
-  escalationReason: "Automatic escalation level 1: approaching high-priority SLA target during peak evening classes.",
+  escalationReason: "Still open 1 working day after its deadline (level 1).",
+  overseerNames: ["Priya Shah"],
+  nextStep: { next: "Technician returns with the replacement fan motor.", who: "AC service vendor", followUpAt: new Date(Date.now() + 86_400_000).toISOString().slice(0, 10) },
+  latePlan: { blocking: "The replacement fan motor is out of stock locally.", date: new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10) },
 };
 
 export function EmailTemplatesView() {
@@ -100,7 +103,6 @@ export function EmailTemplatesView() {
   const [customRecipient, setTestRecipient] = React.useState("");
   const testRecipient = customRecipient || currentUser?.email || "";
   const [editingKey, setEditingKey] = React.useState<string | null>(null);
-  const [scheduleOpen, setScheduleOpen] = React.useState(false);
 
   const loadStatus = React.useCallback(async () => {
     setLoadingStatus(true);
@@ -269,20 +271,6 @@ export function EmailTemplatesView() {
     }
   };
 
-  const handleSaveSchedule = async (schedule: EmailServiceStatus["digestSchedule"]) => {
-    try {
-      const json = await api("/api/notifications/email", {
-        method: "POST",
-        json: { action: "save_schedule", schedule },
-      });
-      setStatusData((prev) => (prev ? { ...prev, digestSchedule: json.digestSchedule } : prev));
-      setScheduleOpen(false);
-      toast.success("Digest schedule saved");
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to save schedule");
-    }
-  };
-
   const handleOutboxAction = async (action: "drain_outbox" | "retry_failed", outboxId?: string) => {
     try {
       const json = await api("/api/notifications/email", { method: "POST", json: { action, outboxId } });
@@ -438,13 +426,9 @@ export function EmailTemplatesView() {
           color="sky"
         />
         <StatCard
-          label="Digest Schedules"
+          label="Digests"
           value={DIGEST_TYPES.length}
-          sub={
-            statusData?.digestSchedule?.dailyEnabled !== false
-              ? `Daily ${statusData?.digestSchedule?.dailyTimeIst || "08:00"} IST`
-              : "Paused"
-          }
+          sub="Also automatic on Mondays"
           icon={Calendar}
           color="amber"
         />
@@ -774,25 +758,18 @@ export function EmailTemplatesView() {
                 Send Test Digest
               </Button>
               {canEdit && (
-                <>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-8 text-[12px]"
-                    onClick={() => setEditingKey(selectedDigest)}
-                  >
-                    <Edit2 className="w-3 h-3 mr-1.5" />
-                    Customize Digest
-                  </Button>
-                  <Button variant="outline" size="sm" className="h-8 text-[12px]" onClick={() => setScheduleOpen(true)}>
-                    <Calendar className="w-3 h-3 mr-1.5" />
-                    Schedule Settings
-                  </Button>
-                </>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-8 text-[12px]"
+                  onClick={() => setEditingKey(selectedDigest)}
+                >
+                  <Edit2 className="w-3 h-3 mr-1.5" />
+                  Customize Digest
+                </Button>
               )}
               <div className="ml-auto text-[11px] text-muted-foreground">
-                Daily: {statusData?.digestSchedule?.dailyTimeIst || "08:00"} IST · Weekly:{" "}
-                {statusData?.digestSchedule?.weeklyDay || "Monday"} {statusData?.digestSchedule?.weeklyTimeIst || "08:00"} IST
+                Managers and admins receive an automatic digest on Mondays from 9:00 am IST
               </div>
             </div>
           </div>
@@ -957,17 +934,6 @@ export function EmailTemplatesView() {
             initial={overrides[editingKey as keyof EmailTemplateOverridesMap] ?? {}}
             onCancel={() => setEditingKey(null)}
             onSave={(ov) => void handleSaveOverride(editingKey, ov)}
-          />
-        )}
-      </Dialog>
-
-      {/* Digest Schedule Dialog */}
-      <Dialog open={scheduleOpen} onOpenChange={setScheduleOpen}>
-        {scheduleOpen && (
-          <DigestScheduleModal
-            initial={statusData?.digestSchedule ?? {}}
-            onCancel={() => setScheduleOpen(false)}
-            onSave={(sched) => void handleSaveSchedule(sched)}
           />
         )}
       </Dialog>
