@@ -1,34 +1,16 @@
 // IRIS - Digest & Notification Email Templates
 
-import { renderDigestEmail } from "./email-renderer";
+import { renderDigestEmail, type DigestRenderPayload } from "./email-renderer";
 
-export interface DigestData {
-  recipientName: string;
-  period: "daily" | "weekly";
-  date: string;
-  studio: string;
-  summary: {
-    totalTickets: number;
-    newTickets: number;
-    resolvedTickets: number;
-    escalatedTickets: number;
-    slaCompliance: number;
-    avgResolutionTime: string;
-    criticalOpen: number;
-  };
-  topIssues: Array<{ category: string; count: number; trend: string }>;
-  myTickets: Array<{ id: string; title: string; priority: string; status: string; dueIn: string }>;
-  insights: Array<{ type: string; text: string; confidence: number }>;
-  recommendations: string[];
-}
+export type DigestData = DigestRenderPayload;
 
 export const DIGEST_TEMPLATES: Record<string, { subject: string; bodyHtml: (data: DigestData) => string }> = {
   daily_digest: {
-    subject: "IRIS Daily Operations Digest - {{date}} · {{studio}}",
+    subject: "IRIS Daily Operations Digest: {{date}} · {{studio}}",
     bodyHtml: (data) => renderDigestEmail({ ...data, period: "daily" }).html,
   },
   weekly_digest: {
-    subject: "IRIS Weekly Operations Digest - {{date}} · {{studio}}",
+    subject: "IRIS Weekly Operations Digest: {{date}} · {{studio}}",
     bodyHtml: (data) => renderDigestEmail({ ...data, period: "weekly" }).html,
   },
 };
@@ -53,19 +35,20 @@ export const DIGEST_TYPES: DigestType[] = [
   {
     code: "daily_digest",
     name: "Daily Operations Digest",
-    schedule: "Every day at 8:00 AM IST",
+    schedule: "Sent on request from this screen",
     description: "Morning summary of the previous 24 hours: new tickets, SLA compliance, critical issues, and your personal queue.",
   },
   {
     code: "weekly_digest",
     name: "Weekly Operations Digest",
-    schedule: "Every Monday at 8:00 AM IST",
+    schedule: "Sent on request. Managers also receive an automatic digest on Mondays from 9:00 am IST",
     description: "Weekly recap with trends, top issue categories, team performance, and recommendations for the week ahead.",
   },
 ];
 
 import { ALL_TICKETS } from "./sample-tickets";
 import { STUDIOS, EMPLOYEES } from "./types";
+import { isPastDue, isTracked } from "./accountability";
 
 const DAY_MS = 86400000;
 
@@ -80,13 +63,13 @@ function findEmployee(name: string) {
   return EMPLOYEES.find((e) => e.name.toLowerCase().includes(name.toLowerCase()));
 }
 
-/** Compute the SLA compliance % for a set of tickets (resolved on time / total). */
-function slaCompliance(tickets: typeof ALL_TICKETS): number {
-  if (tickets.length === 0) return 100;
-  const resolved = tickets.filter((t) => t.status === "resolved" || t.status === "closed");
-  if (resolved.length === 0) return 0;
-  const onTime = resolved.filter((t) => t.slaStatus !== "breached").length;
-  return Math.round((onTime / resolved.length) * 1000) / 10;
+const isDone = (t: (typeof ALL_TICKETS)[number]) => t.status === "resolved" || t.status === "closed";
+
+/** Share of finished tickets that met their deadline; null when none finished. */
+function slaCompliance(finished: typeof ALL_TICKETS): number | null {
+  if (finished.length === 0) return null;
+  const onTime = finished.filter((t) => t.slaStatus !== "breached").length;
+  return Math.round((onTime / finished.length) * 1000) / 10;
 }
 
 /** Average resolution time in hours, formatted as "X.Y hours". */
@@ -119,132 +102,82 @@ function topIssues(tickets: typeof ALL_TICKETS, priorTickets: typeof ALL_TICKETS
     });
 }
 
-/** Tickets assigned to a specific employee, formatted for the digest. */
+/** The recipient's open tickets, soonest deadline first. */
 function myTicketsFor(empId: string | undefined, allTickets: typeof ALL_TICKETS) {
   if (!empId) return [];
+  const target = (t: (typeof ALL_TICKETS)[number]) => (t.slaResolutionTarget ? +new Date(t.slaResolutionTarget) : Infinity);
+  const span = (h: number) => (h < 48 ? `${h}h` : `${Math.round(h / 24)}d`);
   return allTickets
-    .filter((t) => t.assigneeId === empId && t.status !== "resolved" && t.status !== "closed")
+    .filter((t) => t.assigneeId === empId && !isDone(t))
+    .sort((a, b) => target(a) - target(b))
     .slice(0, 5)
     .map((t) => {
-      const target = t.slaResolutionTarget ? +new Date(t.slaResolutionTarget) : Date.now() + 24 * 3600000;
-      const hoursLeft = Math.round((target - Date.now()) / 3600000);
+      const hoursLeft = Math.round((target(t) - Date.now()) / 3600000);
       return {
         id: t.ticketId,
         title: t.title,
         priority: t.priority,
-        status: t.status.replace("_", " ").replace(/\b\w/g, (c) => c.toUpperCase()),
-        dueIn: hoursLeft < 0 ? `${Math.abs(hoursLeft)}h overdue` : `${hoursLeft}h left`,
+        status: t.status.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()),
+        dueIn: !Number.isFinite(hoursLeft) ? "No deadline" : hoursLeft < 0 ? `${span(-hoursLeft)} overdue` : `${span(hoursLeft)} left`,
       };
     });
 }
 
-/** Compute real insights from the ticket set. */
-function computeInsights(tickets: typeof ALL_TICKETS, studio: string) {
-  const insights: Array<{ type: string; text: string; confidence: number }> = [];
-  const catCounts = new Map<string, number>();
-  for (const t of tickets) catCounts.set(t.category, (catCounts.get(t.category) ?? 0) + 1);
-  for (const [cat, n] of catCounts) {
-    if (n >= 3) {
-      insights.push({
-        type: "Pattern",
-        text: `${studio} has reported ${n} ${cat} tickets this period - review for a common root cause.`,
-        confidence: 90 + Math.min(8, n),
-      });
-      break;
-    }
-  }
-  const breached = tickets.filter((t) => t.slaStatus === "breached").length;
-  if (breached > 0) {
-    insights.push({
-      type: "Bottleneck",
-      text: `${breached} ticket${breached === 1 ? "" : "s"} breached SLA this period - review the resolution workflow.`,
-      confidence: 88,
-    });
-  }
-  const open = tickets.filter((t) => t.status !== "resolved" && t.status !== "closed").length;
-  if (open >= 5) {
-    insights.push({
-      type: "Workload",
-      text: `${open} open tickets at ${studio} - consider load-balancing across the team.`,
-      confidence: 85,
-    });
-  }
-  if (insights.length === 0) {
-    insights.push({
-      type: "Status",
-      text: `Operations at ${studio} are running smoothly - no critical signals detected.`,
-      confidence: 95,
-    });
-  }
-  return insights;
-}
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-export function generateDailyDigest(studio: string, recipientName: string): DigestData {
-  const studioCode = findStudioCode(studio);
+function buildDigest(period: "daily" | "weekly", studio: string, recipientName: string): DigestData {
+  const span = period === "daily" ? DAY_MS : 7 * DAY_MS;
   const now = Date.now();
-  const recent = ALL_TICKETS.filter((t) => +new Date(t.createdAt) >= now - DAY_MS && (!studioCode || t.studioCode === studioCode));
-  const prior = ALL_TICKETS.filter((t) => +new Date(t.createdAt) >= now - 2 * DAY_MS && +new Date(t.createdAt) < now - DAY_MS && (!studioCode || t.studioCode === studioCode));
-  const resolved = recent.filter((t) => t.status === "resolved" || t.status === "closed").length;
-  const escalated = recent.filter((t) => t.status === "escalated").length;
-  const critical = recent.filter((t) => t.priority === "P0" && t.status !== "resolved" && t.status !== "closed").length;
-  const recipient = findEmployee(recipientName);
+  const studioCode = findStudioCode(studio);
+  const scoped = ALL_TICKETS.filter((t) => !studioCode || t.studioCode === studioCode);
+  const between = (at: string | Date | null | undefined, from: number, to: number) => Boolean(at) && +new Date(at!) >= from && +new Date(at!) < to;
+  const created = scoped.filter((t) => between(t.createdAt, now - span, now + 1));
+  const prior = scoped.filter((t) => between(t.createdAt, now - 2 * span, now - span));
+  // Imported and information-only tickets are filed closed: nobody resolved them.
+  const resolved = scoped.filter((t) => isDone(t) && isTracked(t) && between(t.resolvedAt, now - span, now + 1));
+  const open = scoped.filter((t) => !isDone(t));
+  const critical = open.filter((t) => t.priority === "P0").length;
+  const escalated = open.filter((t) => t.status === "escalated" || t.escalationLevel > 0).length;
+  const late = open.filter((t) => isPastDue(t)).length;
+  const unowned = open.filter((t) => !t.assigneeId).length;
+  const issues = topIssues(created, prior, period === "daily" ? 4 : 5);
+  const repeat = issues.find((i) => i.count >= 3);
+
+  const insights: DigestData["insights"] = [];
+  if (repeat) insights.push({ type: "Recurring issue", text: `${repeat.category} was reported ${repeat.count} times in this period. Check for a shared cause.`, confidence: 100 });
+  if (late) insights.push({ type: "Deadlines", text: `${plural(late, "open ticket")} ${late === 1 ? "is" : "are"} past deadline.`, confidence: 100 });
+  if (unowned) insights.push({ type: "Ownership", text: `${plural(unowned, "open ticket")} ${unowned === 1 ? "has" : "have"} no owner.`, confidence: 100 });
+  if (!insights.length) insights.push({ type: "Status", text: "No recurring issues, overdue tickets or unassigned tickets.", confidence: 100 });
+
+  const recommendations = [
+    critical && `Confirm safety and a completion date for ${plural(critical, "critical ticket")}`,
+    unowned && `Assign an owner to ${plural(unowned, "ticket")}`,
+    late && `Agree a new completion date for ${plural(late, "overdue ticket")}`,
+    escalated && `Clear what is blocking ${plural(escalated, "escalated ticket")}`,
+    period === "weekly" && repeat && `Plan a lasting fix for ${repeat.category}`,
+  ].filter((x): x is string => Boolean(x));
 
   return {
     recipientName,
-    period: "daily",
-    date: new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" }),
+    period,
+    date: new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long", year: "numeric" }),
     studio,
     summary: {
-      totalTickets: ALL_TICKETS.filter((t) => (!studioCode || t.studioCode === studioCode)).length,
-      newTickets: recent.length,
-      resolvedTickets: resolved,
+      openTickets: open.length,
+      totalTickets: scoped.length,
+      newTickets: created.length,
+      resolvedTickets: resolved.length,
       escalatedTickets: escalated,
-      slaCompliance: slaCompliance(recent.length > 0 ? recent : ALL_TICKETS),
-      avgResolutionTime: avgResolutionHours(recent.length > 0 ? recent : ALL_TICKETS),
+      slaCompliance: slaCompliance(resolved),
+      avgResolutionTime: avgResolutionHours(resolved),
       criticalOpen: critical,
     },
-    topIssues: topIssues(recent, prior, 4),
-    myTickets: myTicketsFor(recipient?.id, ALL_TICKETS),
-    insights: computeInsights(recent, studio),
-    recommendations: [
-      `Review the ${critical} critical ticket${critical === 1 ? "" : "s"} open at ${studio}`,
-      `Address the ${escalated} escalated ticket${escalated === 1 ? "" : "s"} from today`,
-      "Confirm all P0/P1 tickets have an acknowledged owner",
-    ],
+    topIssues: issues,
+    myTickets: myTicketsFor(findEmployee(recipientName)?.id, ALL_TICKETS),
+    insights,
+    recommendations,
   };
 }
 
-export function generateWeeklyDigest(studio: string, recipientName: string): DigestData {
-  const studioCode = findStudioCode(studio);
-  const now = Date.now();
-  const recent = ALL_TICKETS.filter((t) => +new Date(t.createdAt) >= now - 7 * DAY_MS && (!studioCode || t.studioCode === studioCode));
-  const prior = ALL_TICKETS.filter((t) => +new Date(t.createdAt) >= now - 14 * DAY_MS && +new Date(t.createdAt) < now - 7 * DAY_MS && (!studioCode || t.studioCode === studioCode));
-  const resolved = recent.filter((t) => t.status === "resolved" || t.status === "closed").length;
-  const escalated = recent.filter((t) => t.status === "escalated").length;
-  const critical = recent.filter((t) => t.priority === "P0" && t.status !== "resolved" && t.status !== "closed").length;
-  const recipient = findEmployee(recipientName);
-
-  return {
-    recipientName,
-    period: "weekly",
-    date: new Date().toLocaleDateString("en-IN", { day: "numeric", month: "long" }),
-    studio,
-    summary: {
-      totalTickets: ALL_TICKETS.filter((t) => (!studioCode || t.studioCode === studioCode)).length,
-      newTickets: recent.length,
-      resolvedTickets: resolved,
-      escalatedTickets: escalated,
-      slaCompliance: slaCompliance(recent.length > 0 ? recent : ALL_TICKETS),
-      avgResolutionTime: avgResolutionHours(recent.length > 0 ? recent : ALL_TICKETS),
-      criticalOpen: critical,
-    },
-    topIssues: topIssues(recent, prior, 5),
-    myTickets: myTicketsFor(recipient?.id, ALL_TICKETS),
-    insights: computeInsights(recent, studio),
-    recommendations: [
-      `Schedule a review of the ${critical} critical ticket${critical === 1 ? "" : "s"} still open`,
-      `Recognise the team for resolving ${resolved} ticket${resolved === 1 ? "" : "s"} this week`,
-      "Plan preventive actions for any recurring issue categories",
-    ],
-  };
-}
+export const generateDailyDigest = (studio: string, recipientName: string) => buildDigest("daily", studio, recipientName);
+export const generateWeeklyDigest = (studio: string, recipientName: string) => buildDigest("weekly", studio, recipientName);

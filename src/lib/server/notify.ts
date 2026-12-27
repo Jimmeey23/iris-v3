@@ -6,7 +6,8 @@ import { pool as requestPool, mainPool, runAsRealWorkspace } from "./db";
 import { sendMail, mailConfigured } from "./mailer";
 import { enqueueEmail, deliverPending } from "./outbox";
 import { isStaffRecipient } from "./mail-recipient";
-import { overseersOf } from "@/lib/iris/accountability";
+import { latePlan, overseersOf } from "@/lib/iris/accountability";
+import { storedNextStep } from "@/lib/iris/next-step";
 import { ON_BY_DEFAULT, RULE_EVENT, statusEvent, type NotifyEvent } from "@/lib/iris/notify-events";
 import {
   renderNotificationEmail,
@@ -391,6 +392,10 @@ async function loadTicket(c: PoolClient, given: NotifyTicket, escalationReason?:
     resolvedEscReason = escRow?.reason ?? null;
   }
 
+  // A next step written under another status no longer describes the ticket (escalation aside).
+  const step = storedNextStep(r.collected_info);
+  const plan = latePlan({ collectedInfo: r.collected_info, slaResolutionTarget: r.sla_resolution_target });
+
   return {
     id: r.id,
     ticketId: r.ticket_id,
@@ -421,6 +426,8 @@ async function loadTicket(c: PoolClient, given: NotifyTicket, escalationReason?:
     resolutionSummary: r.resolution_summary,
     escalationLevel: r.escalation_level,
     escalationReason: resolvedEscReason,
+    nextStep: step && (step.status === r.status || r.status === "escalated") ? { next: step.next, who: step.who, followUpAt: step.followUpAt } : null,
+    latePlan: plan ? { blocking: plan.blocking, date: plan.date } : null,
   };
 }
 

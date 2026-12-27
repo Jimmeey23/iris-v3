@@ -31,10 +31,10 @@ export function ScoreboardCard() {
         <dl className="iris-card grid grid-cols-2 sm:grid-cols-4 gap-4 px-4 py-3.5">
           <Stat label="Finished on time" value={pct(onTimePct(mine))} />
           <Stat label="Updates kept" value={pct(updatesPct(mine))} />
-          <Stat label="Late now" value={String(mine.late)} />
+          <Stat label="Overdue now" value={String(mine.late)} />
           <Stat label="Oldest open" value={age(mine)} />
         </dl>
-        <p className="mt-1.5 text-[12px] text-muted-foreground">Only you and managers see this.</p>
+        <p className="mt-1.5 text-[12px] text-muted-foreground">{mine.late > 0 ? "Next step: post the cause of the delay and a completion date on each overdue ticket, or ask for more time. " : mine.updatesMissed > 0 ? "Next step: post a short update on each open ticket when it falls due. " : ""}Visible to you and managers only.</p>
       </section>
     );
   }
@@ -44,14 +44,14 @@ export function ScoreboardCard() {
   return (
     <section aria-labelledby="score-title">
       <div className="flex items-baseline gap-2 mb-2">
-        <h2 id="score-title" className="text-[14px] font-semibold">This week by owner</h2>
-        <span className="text-[12px] text-muted-foreground">Last 7 days, only managers see this</span>
+        <h2 id="score-title" className="text-[14px] font-semibold">Owner summary</h2>
+        <span className="text-[12px] text-muted-foreground">Last 7 days. Visible to managers only.</span>
       </div>
       <div className="iris-card overflow-hidden">
         {best.length > 0 && (
           <p className="flex items-center gap-2 border-b border-border bg-emerald-500/10 px-4 py-2.5 text-[13px] text-emerald-800 dark:text-emerald-300">
             <Award className="w-4 h-4 shrink-0" />
-            <span><b className="font-semibold">{names(best)}</b> finished everything on time and kept every update. Worth a thank you.</span>
+            <span><b className="font-semibold">{names(best)}</b> completed every ticket on time and kept every update. Please take a moment to thank them.</span>
           </p>
         )}
         <div className="overflow-x-auto">
@@ -59,9 +59,9 @@ export function ScoreboardCard() {
             <thead>
               <tr className="border-b border-border text-left text-[12px] text-muted-foreground [&>th]:px-4 [&>th]:py-2 [&>th]:font-medium [&>th]:whitespace-nowrap">
                 <th scope="col">Owner</th>
-                <th scope="col" className="text-right">On time</th>
+                <th scope="col" className="text-right">Finished on time</th>
                 <th scope="col" className="text-right">Updates kept</th>
-                <th scope="col" className="text-right">Late now</th>
+                <th scope="col" className="text-right">Overdue now</th>
                 <th scope="col" className="text-right">Oldest open</th>
               </tr>
             </thead>

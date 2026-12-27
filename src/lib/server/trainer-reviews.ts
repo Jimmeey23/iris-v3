@@ -11,6 +11,7 @@
  * constraint, and the webhook writes the same refs, so a submission that arrives by webhook and
  * is later seen by the poll is stored once.
  */
+import { BRAND, FONT, button, callout, emailDocument, esc, greeting, label, section } from "./email-layout";
 import type { PoolClient } from "pg";
 import { asSystem } from "./db";
 import { loadCredentials } from "./integration-vault";
@@ -320,14 +321,12 @@ async function createAssessmentTicket(
   );
   const ticket = rows[0] as { id: string; ticket_id: string };
   await notifyDepartmentAdmins(c, ticket, "TRN", {
-    title: `Trainer assessment (FYI): ${t.name}${needsCoaching ? " · needs coaching" : ""}`,
-    body: `${t.name} at ${t.studio} scored ${t.score ?? "n/a"}${t.band ? ` (${t.band})` : ""}. Evaluator: ${review.evaluator}. For your information, no action needed in IRIS.`,
+    title: `Trainer assessment: ${t.name}${needsCoaching ? ", coaching recommended" : ""}`,
+    body: `${t.name} at ${t.studio} ${t.score === null ? "was assessed without a score" : `scored ${t.score}${t.band ? ` (${t.band})` : ""}`}. Evaluator: ${review.evaluator}. For information only; no action is needed in IRIS.`,
     detail: lines.join("\n"),
   });
   return ticket.ticket_id;
 }
-
-const esc = (v: string) => v.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
 
 /**
  * In-app notification plus a queued email to every active admin in the department (and its
@@ -352,11 +351,28 @@ async function notifyDepartmentAdmins(
   for (const r of rows) {
     await c.query("select iris.create_notification($1, 'info', $2, $3, $4, 'P3')", [r.user_id, msg.title, msg.body, ticket.id]);
     if (!r.email) continue;
-    const text = `${msg.body}\n\n${msg.detail}\n\nTicket ${ticket.ticket_id} (information only): ${appUrl}`;
-    const html = `<p>Hi ${esc(r.name)},</p><p>${esc(msg.body)}</p><pre style="font-family:inherit;white-space:pre-wrap">${esc(msg.detail)}</pre><p style="color:#666">Ticket ${esc(ticket.ticket_id)} is filed for information only. It is not assigned and needs no action in IRIS.</p>`;
+    const link = `${appUrl}/tickets/${encodeURIComponent(ticket.ticket_id)}`;
+    const subject = `[${ticket.ticket_id}] For information: ${msg.title}`;
+    const text = `${greeting(r.name)}\n\n${msg.body}\n\n${msg.detail}\n\nView assessment: ${link}`;
+    const html = emailDocument({
+      title: subject,
+      preheader: msg.body,
+      context: "For information",
+      ticketRef: ticket.ticket_id,
+      accent: BRAND.indigo,
+      body: [
+        section(`${label("For information")}
+          <h1 class="e-h1" style="margin:0 0 16px;font-family:${FONT};font-size:23px;line-height:1.3;font-weight:700;color:${BRAND.ink};">${esc(msg.title)}</h1>
+          <p style="margin:0 0 8px;font-family:${FONT};font-size:15px;line-height:1.65;color:${BRAND.body};">${esc(greeting(r.name))}</p>
+          <p style="margin:0;font-family:${FONT};font-size:15px;line-height:1.65;color:${BRAND.body};">${esc(msg.body)}</p>`),
+        section(callout({ title: "Assessment details", body: msg.detail, tone: "neutral" })),
+        section(button(link, "View assessment")),
+      ].join(""),
+      footer: "You are receiving this because you lead or administer the Training department. Please treat it as confidential.",
+    });
     await c.query(
       `insert into iris.outbox (kind, status, payload) values ('email', 'pending', $1::jsonb)`,
-      [JSON.stringify({ to: r.email, subject: `[FYI] ${msg.title}`, html, text, category: "trainer-assessment" })],
+      [JSON.stringify({ to: r.email, subject, html, text, category: "trainer-assessment" })],
     );
   }
 }

@@ -126,7 +126,10 @@ const SAMPLE_PREVIEW_TICKET: EmailTicketContext = {
   resolutionSummary:
     "HVAC technician cleared condenser fault, recharged refrigerant line, verified 19.5°C floor temperature, and scheduled a 5-day preventive follow-up check.",
   escalationLevel: 1,
-  escalationReason: "Automatic escalation level 1: approaching high-priority SLA target during peak evening classes.",
+  escalationReason: "Still open 1 working day after its deadline (level 1).",
+  overseerNames: ["Priya Shah"],
+  nextStep: { next: "Technician returns with the replacement fan motor.", who: "AC service vendor", followUpAt: new Date(Date.now() + 86_400_000).toISOString().slice(0, 10) },
+  latePlan: { blocking: "The replacement fan motor is out of stock locally.", date: new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10) },
 };
 
 export function EmailTemplatesView() {

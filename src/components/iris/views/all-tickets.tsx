@@ -27,6 +27,7 @@ import { toast } from "sonner";
 import { api } from "@/lib/iris/live-data";
 import { inRange, isSearchOnly, matchesSearch, parseTicketQuery, type TicketQuery } from "@/lib/iris/nl-filters";
 import { nextStepFor } from "@/lib/iris/next-step";
+import { isPastDue } from "@/lib/iris/accountability";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Options
@@ -120,6 +121,16 @@ function groupLabel(v: string, g: GroupKey) {
   if (g === "age") return v.slice(4);
   return v;
 }
+/** What each board column means, and what moves a ticket on. */
+const STATUS_HINT: Record<string, string> = {
+  open: "Not started. Start work and post a first update.",
+  in_progress: "Work under way. Keep updates current.",
+  awaiting_response: "Waiting on a reply. Follow up and record it.",
+  escalated: "Overseen by a manager. Agree a completion date.",
+  resolved: "Fix recorded. Reopen if the issue returns.",
+  closed: "Complete. Kept for the record.",
+};
+
 function groupOrder(a: string, b: string, g: GroupKey) {
   if (g === "status") return STATUS_ORDER.indexOf(a) - STATUS_ORDER.indexOf(b);
   if (g === "priority") return a.localeCompare(b);
@@ -387,7 +398,7 @@ export function AllTicketsView({ filterMode = "all" }: { filterMode?: "all" | "m
           <div className="text-[13px] text-muted-foreground">No tickets match.{scope === "open" ? " Switch to All to include resolved tickets." : ""}</div>
         </div>
       ) : view === "board" ? (
-        <Board tickets={tickets} columnOf={(t) => t.status} columns={STATUS_ORDER.filter((s) => scope !== "open" || !DONE.has(s))} label={(k) => STATUS_LABEL[k] ?? k} onSelect={selectTicket} />
+        <Board tickets={tickets} columnOf={(t) => t.status} columns={STATUS_ORDER.filter((s) => scope !== "open" || !DONE.has(s))} label={(k) => STATUS_LABEL[k] ?? k} hint={(k) => STATUS_HINT[k]} onSelect={selectTicket} />
       ) : view === "owners" ? (
         <Board tickets={tickets} columnOf={(t) => getAssignee(t)?.name ?? "Unassigned"}
           columns={[...new Set(tickets.map((t) => getAssignee(t)?.name ?? "Unassigned"))].sort((a, b) => (a === "Unassigned" ? -1 : b === "Unassigned" ? 1 : a.localeCompare(b)))}
@@ -610,7 +621,7 @@ function ShowMore({ shown, total, onMore }: { shown: number; total: number; onMo
 // Cards / Board / Timeline / Split
 // ─────────────────────────────────────────────────────────────────────────────
 
-function TicketCard({ t, onSelect, dense }: { t: Ticket; onSelect: (id: string) => void; dense?: boolean }) {
+function TicketCard({ t, onSelect, dense, showOwner }: { t: Ticket; onSelect: (id: string) => void; dense?: boolean; showOwner?: boolean }) {
   const studio = getStudio(t);
   return (
     <button onClick={() => onSelect(t.id)}
@@ -622,10 +633,17 @@ function TicketCard({ t, onSelect, dense }: { t: Ticket; onSelect: (id: string) 
         <span className="text-[10px] font-mono text-muted-foreground ml-auto">{t.ticketId}</span>
       </div>
       <div className="text-[12.5px] font-medium leading-snug line-clamp-2 mb-2">{t.title}</div>
+      {dense && isOpen(t) && <div className="mb-2 text-[11.5px] leading-snug text-muted-foreground line-clamp-2">{stepOf(t).waiting}</div>}
       <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
         {studio && <StudioBadge studioCode={studio.code} />}
         <RelativeTime className="ml-auto" date={t.updatedAt} />
       </div>
+      {dense && isOpen(t) && (
+        <div className="mt-2 flex items-center justify-between gap-2">
+          {showOwner ? <Owner t={t} /> : <StatusBadge status={t.status} />}
+          <SLABadge status={t.slaStatus} targetDate={t.slaResolutionTarget} />
+        </div>
+      )}
       {!dense && (
         <>
           <div className="mt-2 flex items-center justify-between gap-2"><Owner t={t} /><SLABadge status={t.slaStatus} targetDate={t.slaResolutionTarget} /></div>
@@ -648,8 +666,8 @@ function Cards({ tickets, onSelect }: { tickets: Ticket[]; onSelect: (id: string
   );
 }
 
-function Board({ tickets, columns, columnOf, label, onSelect, avatars }: {
-  tickets: Ticket[]; columns: string[]; columnOf: (t: Ticket) => string; label: (k: string) => string; onSelect: (id: string) => void; avatars?: boolean;
+function Board({ tickets, columns, columnOf, label, hint, onSelect, avatars }: {
+  tickets: Ticket[]; columns: string[]; columnOf: (t: Ticket) => string; label: (k: string) => string; hint?: (k: string) => string | undefined; onSelect: (id: string) => void; avatars?: boolean;
 }) {
   const by = new Map<string, Ticket[]>(columns.map((c) => [c, []]));
   for (const t of tickets) by.get(columnOf(t))?.push(t);
@@ -658,24 +676,29 @@ function Board({ tickets, columns, columnOf, label, onSelect, avatars }: {
     <div className="flex gap-3 overflow-x-auto iris-scrollbar pb-2">
       {columns.map((c) => {
         const list = by.get(c) ?? [];
+        const late = list.filter((t) => isPastDue(t)).length;
         return (
           <div key={c} className="w-[290px] shrink-0 rounded-xl bg-muted/30 border border-border/60 flex flex-col max-h-[72vh]">
-            <div className="px-3 py-2.5 flex items-center gap-2 border-b border-border/60">
+            <div className="px-3 py-2.5 border-b border-border/60">
+              <div className="flex items-center gap-2">
               {avatars && c !== "Unassigned" && (
                 <Avatar className="w-5 h-5"><AvatarFallback className={cn("text-white text-[9px] font-semibold", getAvatarColor(c))}>{getInitials(c)}</AvatarFallback></Avatar>
               )}
               <span className="text-[12px] font-semibold truncate">{label(c)}</span>
-              <Badge variant="secondary" className="h-4 px-1.5 text-[10px] ml-auto tabular-nums">{list.length}</Badge>
+              {late > 0 && <span className="ml-auto shrink-0 text-[11px] font-medium tabular-nums text-rose-600 dark:text-rose-400">{late} overdue</span>}
+              <Badge variant="secondary" className={cn("h-4 px-1.5 text-[10px] tabular-nums", !late && "ml-auto")}>{list.length}</Badge>
+              </div>
+              {hint?.(c) && <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{hint(c)}</p>}
             </div>
             <div className="p-2 space-y-2 overflow-y-auto iris-scrollbar">
-              {(expanded[c] ? list : list.slice(0, 60)).map((t) => <TicketCard key={t.id} t={t} onSelect={onSelect} dense />)}
+              {(expanded[c] ? list : list.slice(0, 60)).map((t) => <TicketCard key={t.id} t={t} onSelect={onSelect} dense showOwner={!avatars} />)}
               {list.length > 60 && (
                 <button type="button" onClick={() => setExpanded((e) => ({ ...e, [c]: !e[c] }))}
                   className="w-full text-[10px] text-center text-muted-foreground hover:text-foreground py-1">
                   {expanded[c] ? "Show fewer" : `+${list.length - 60} more`}
                 </button>
               )}
-              {!list.length && <div className="text-[11px] text-center text-muted-foreground py-6">Nothing here</div>}
+              {!list.length && <div className="text-[11px] text-center text-muted-foreground py-6">No tickets</div>}
             </div>
           </div>
         );

@@ -118,10 +118,10 @@ export const statusPill = (status?: string | null) => {
 };
 
 const SLA_TONE: Record<string, { fg: string; bg: string; border: string; display: string }> = {
-  on_track: { fg: "#047857", bg: "#ecfdf5", border: "#a7f3d0", display: "SLA On Track" },
-  at_risk: { fg: "#b45309", bg: "#fffbeb", border: "#fde68a", display: "SLA Approaching" },
-  breached: { fg: "#b91c1c", bg: "#fef2f2", border: "#fecaca", display: "SLA Breached" },
-  paused: { fg: "#52525b", bg: "#f4f4f5", border: "#e4e4e7", display: "SLA Paused" },
+  on_track: { fg: "#047857", bg: "#ecfdf5", border: "#a7f3d0", display: "On track" },
+  at_risk: { fg: "#b45309", bg: "#fffbeb", border: "#fde68a", display: "Due soon" },
+  breached: { fg: "#b91c1c", bg: "#fef2f2", border: "#fecaca", display: "Past deadline" },
+  paused: { fg: "#52525b", bg: "#f4f4f5", border: "#e4e4e7", display: "Clock paused" },
 };
 
 export const slaPill = (slaStatus?: string | null) => {
@@ -203,6 +203,32 @@ export function quoteCard(opts: { author: string; badgeText?: string; content: s
   </table>`;
 }
 
+/** Numbered instructions. A table, because Outlook ignores list spacing. */
+export const stepList = (steps: string[]) =>
+  `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">${steps
+    .map(
+      (step, i) =>
+        `<tr><td width="30" valign="top" style="width:30px;padding:6px 0;font-family:${FONT};font-size:14px;line-height:1.6;font-weight:700;color:${BRAND.muted};">${i + 1}.</td><td valign="top" style="padding:6px 0;font-family:${FONT};font-size:14px;line-height:1.6;color:${BRAND.body};">${esc(step)}</td></tr>`,
+    )
+    .join("")}</table>`;
+
+/** The ticket at a glance: title, badges, then one fact per line. */
+export const ticketSummary = (title: string, badges: string, facts: Array<[string, string | null | undefined, string?]>) =>
+  `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border:1px solid ${BRAND.line};border-radius:10px;">
+    <tr><td style="padding:16px 18px 12px;">
+      ${label("Ticket details")}
+      <p style="margin:0 0 10px;font-family:${FONT};font-size:15px;line-height:1.45;font-weight:600;color:${BRAND.ink};">${esc(title)}</p>
+      ${badges}
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin-top:12px;">${facts
+        .filter(([, value]) => value)
+        .map(
+          ([name, value, color]) =>
+            `<tr><td width="130" valign="top" style="width:130px;padding:8px 12px 8px 0;border-top:1px solid ${BRAND.line};font-family:${FONT};font-size:13px;line-height:1.45;color:${BRAND.muted};">${esc(name)}</td><td valign="top" style="padding:8px 0;border-top:1px solid ${BRAND.line};font-family:${FONT};font-size:13px;line-height:1.45;font-weight:600;color:${color ?? BRAND.ink};">${esc(value)}</td></tr>`,
+        )
+        .join("")}</table>
+    </td></tr>
+  </table>`;
+
 export function bar(share: number, color: string, track: string = BRAND.line) {
   const pct = Math.max(0, Math.min(100, Math.round(share * 100)));
   if (pct === 0)
@@ -281,9 +307,9 @@ export function emailDocument({
         <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%"><tr>
           <td valign="middle">
             <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-              <td style="width:32px;height:32px;border-radius:8px;background:${accent};text-align:center;font-family:${FONT};font-size:13px;font-weight:800;color:#ffffff;letter-spacing:.04em;">IR</td>
+              <td style="width:32px;height:32px;border-radius:8px;background:${BRAND.obsidianSoft};border:1px solid #3f3f46;text-align:center;font-family:${FONT};font-size:13px;font-weight:800;color:#ffffff;letter-spacing:.04em;">IR</td>
               <td style="padding-left:11px;">
-                <div style="font-family:${FONT};font-size:14px;line-height:1.15;font-weight:800;letter-spacing:.14em;color:#ffffff;">IRIS<span style="color:${accent};">.</span></div>
+                <div style="font-family:${FONT};font-size:14px;line-height:1.15;font-weight:800;letter-spacing:.14em;color:#ffffff;">IRIS</div>
                 <div style="font-family:${FONT};font-size:10.5px;line-height:1.3;color:#a1a1aa;letter-spacing:.03em;">Physique 57 India · Operations</div>
               </td>
             </tr></table>

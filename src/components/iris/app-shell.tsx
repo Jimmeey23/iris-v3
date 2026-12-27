@@ -630,7 +630,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <PopoverContent
               align="end"
               sideOffset={8}
-              className="w-80 p-0 max-h-[480px] flex flex-col"
+              className="w-[min(24rem,calc(100vw-1rem))] p-0 max-h-[520px] flex flex-col"
             >
               {/* Header */}
               <div className="flex items-center justify-between px-3 py-2.5 border-b border-border shrink-0">
@@ -658,7 +658,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <div className="px-4 py-8 text-center">
                     <CheckCircle2 className="w-6 h-6 text-emerald-500 mx-auto mb-2" />
                     <div className="text-[12px] font-medium">All caught up</div>
-                    <div className="text-[10px] text-muted-foreground mt-0.5">No active notifications.</div>
+                    <div className="text-[10px] text-muted-foreground mt-0.5">You have no notifications.</div>
                   </div>
                 ) : (
                   notifications.map((n) => {
@@ -686,9 +686,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                           <Icon className={cn("w-3.5 h-3.5", colorClass)} />
                         </div>
                         <div className="flex-1 min-w-0">
-                          <div className={cn("text-[12px] leading-tight truncate", unread ? "font-semibold" : "font-medium text-muted-foreground")}>{n.title}</div>
-                          <div className="text-[10px] text-muted-foreground truncate mt-0.5">{n.body}</div>
-                          <div className="text-[9px] text-muted-foreground/70 mt-0.5"><RelativeTime date={n.createdAt} /></div>
+                          <div className={cn("text-[12.5px] leading-snug", unread ? "font-semibold" : "font-medium text-muted-foreground")}>{n.title}</div>
+                          <div className="text-[11.5px] leading-snug text-muted-foreground whitespace-pre-line line-clamp-4 [overflow-wrap:anywhere] mt-0.5">{n.body}</div>
+                          <div className="text-[10.5px] text-muted-foreground mt-1"><RelativeTime date={n.createdAt} /></div>
                         </div>
                       </button>
                     );

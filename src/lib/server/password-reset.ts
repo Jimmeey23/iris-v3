@@ -18,19 +18,20 @@ export function resetEmail(opts: { name: string | null; link: string }) {
   const subject = "Reset your IRIS password";
   const body = [
     section(
-      `<p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:${BRAND.body};">${esc(greeting(opts.name))} someone asked to reset the password for your IRIS account. Use the button below to choose a new one.</p>
-       <p style="margin:0 0 20px;font-size:13px;line-height:1.6;color:${BRAND.muted};">The link works once and expires in 30 minutes. Setting a new password signs you out of IRIS everywhere else.</p>`,
+      `<p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:${BRAND.body};">${esc(greeting(opts.name))}<br><br>We received a request to reset the password for your IRIS account. Select the button below to choose a new one.</p>
+       <p style="margin:0 0 20px;font-size:13px;line-height:1.6;color:${BRAND.muted};">The link can be used once and expires in 30 minutes. Setting a new password signs you out of IRIS on all other devices.</p>`,
     ),
     section(button(opts.link, "Choose a new password")),
     section(
-      `<p style="margin:0;font-size:12px;line-height:1.6;color:${BRAND.faint};">If you didn't ask for this, ignore this email; your password stays the same. If the button doesn't work, paste this into your browser:<br><span style="word-break:break-all;">${esc(opts.link)}</span></p>`,
+      `<p style="margin:0;font-size:12px;line-height:1.6;color:${BRAND.faint};">If you did not make this request, no action is needed and your password will not change. If the button does not work, paste this address into your browser:<br><span style="word-break:break-all;">${esc(opts.link)}</span></p>`,
     ),
   ].join("");
   const text = [
-    `${greeting(opts.name)} someone asked to reset the password for your IRIS account.`,
-    `Choose a new password (link works once, expires in 30 minutes):`,
+    greeting(opts.name),
+    `We received a request to reset the password for your IRIS account.`,
+    `Choose a new password using this link. It can be used once and expires in 30 minutes:`,
     opts.link,
-    `If you didn't ask for this, ignore this email; your password stays the same.`,
+    `If you did not make this request, no action is needed and your password will not change.`,
   ].join("\n\n");
   return {
     subject,
@@ -41,7 +42,7 @@ export function resetEmail(opts: { name: string | null; link: string }) {
       context: "Account security",
       accent: BRAND.obsidian,
       body,
-      footer: "Sent by IRIS because a password reset was requested for this address.",
+      footer: "You are receiving this because a password reset was requested for this address.",
     }),
   };
 }
